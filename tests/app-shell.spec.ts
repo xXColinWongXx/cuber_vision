@@ -22,13 +22,14 @@ test("loads an honest inactive workspace without camera access or external reque
   });
 
   await page.goto("/");
-  await expect(page).toHaveTitle("cuber_vision | Solving workspace");
+  await expect(page).toHaveTitle("Cuber Vision | Solving workspace");
   await expect(page.getByRole("heading", { name: "Solving workspace", exact: true })).toBeVisible();
   await expect(page.getByText("Timing is not available yet.", { exact: true })).toBeVisible();
-  await expect(page.getByText("Camera integration is not available yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Camera is off.", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Session history and statistics are not available yet.", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button")).toHaveCount(0);
-  await expect(page.locator("video, canvas")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
+  await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
+  await expect(page.locator("canvas")).toHaveCount(0);
   await page.keyboard.press("Space");
   await expect(page.getByText("No recorded time", { exact: true })).toBeAttached();
   expect(cameraRequests).toBe(0);
@@ -76,5 +77,29 @@ for (const width of [320, 768, 1440]) {
     }
     expect(cameraBox.y + cameraBox.height).toBeLessThanOrEqual(statisticsBox.y);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
+
+
+for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [390, 844]]) {
+  test(`workspace uses the viewport at ${width} by ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.getByText("Cuber Vision", { exact: true })).toBeVisible();
+    const main = await page.getByRole("main").boundingBox();
+    expect(main?.width).toBe(width);
+    const layout = await page.evaluate(() => {
+      const header = document.querySelector(".app-header-inner")!;
+      const main = document.querySelector("main")!;
+      return {
+        headerPadding: getComputedStyle(header).paddingLeft,
+        mainPadding: getComputedStyle(main).paddingLeft,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        height: document.documentElement.scrollHeight,
+      };
+    });
+    expect(layout.headerPadding).toBe(layout.mainPadding);
+    expect(layout.overflow).toBe(false);
+    if (width > 768) expect(layout.height).toBeLessThanOrEqual(height);
   });
 }

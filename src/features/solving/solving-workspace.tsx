@@ -1,3 +1,4 @@
+import { CameraPreview } from "@/features/camera/camera-preview";
 import styles from "./solving-workspace.module.css";
 
 export function SolvingWorkspace() {
@@ -27,15 +28,7 @@ export function SolvingWorkspace() {
           <p className={styles.supportingText}>Timing is not available yet.</p>
         </section>
 
-        <section className={styles.camera} aria-labelledby="camera-heading">
-          <h2 id="camera-heading">Camera workspace</h2>
-          <div className={styles.cameraViewport}>
-            <div className={styles.cameraMessage}>
-              <p>Camera integration is not available yet.</p>
-              <p className={styles.supportingText}>No camera is being accessed.</p>
-            </div>
-          </div>
-        </section>
+        <CameraPreview />
       </div>
 
       <section className={styles.statistics} aria-labelledby="statistics-heading">
