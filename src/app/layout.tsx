@@ -3,8 +3,8 @@ import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "cuber_vision | Solving workspace",
-  description: "A focused workspace for 3×3 speedcubing practice. Timing and camera integration are in development.",
+  title: "Cuber Vision | Solving workspace",
+  description: "A focused workspace for 3×3 speedcubing practice. Local live camera preview. Timing is in development.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -16,7 +16,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </a>
         <header className="app-header">
           <div className="app-header-inner">
-            <span className="wordmark">cuber<span>_</span>vision</span>
+            <span className="wordmark">Cuber Vision</span>
             <nav aria-label="Main navigation">
               <Link href="/" aria-current="page" className="nav-link">
                 Workspace
