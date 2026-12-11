@@ -1,0 +1,129 @@
+.workspace {
+  max-width: var(--content-width);
+  margin-inline: auto;
+  padding: var(--space-12) var(--page-gutter);
+}
+
+.context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+
+.context h1 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.contextDetails {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  font-size: 0.875rem;
+}
+
+.contextDetails div {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.contextDetails dt {
+  color: var(--muted);
+}
+
+.contextDetails dd {
+  font-weight: 500;
+}
+
+.practiceSurface {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12);
+  padding-block: var(--space-12);
+}
+
+.workspace h2 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.timer {
+  display: flex;
+  min-height: 18rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.time {
+  margin-block: var(--space-4);
+  font-family: var(--font-numerals);
+  font-size: clamp(4rem, 7vw, 6rem);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.06em;
+  line-height: 1.2;
+}
+
+.supportingText {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.camera h2 {
+  margin-bottom: var(--space-4);
+}
+
+.cameraViewport {
+  display: grid;
+  min-height: 12rem;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  padding: var(--space-6);
+  border: 1px solid var(--border);
+  border-radius: var(--space-1);
+  background: var(--surface);
+  text-align: center;
+}
+
+.cameraMessage {
+  max-width: 16rem;
+  font-size: 0.875rem;
+}
+
+.cameraMessage p + p {
+  margin-top: var(--space-2);
+}
+
+.statistics {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 48rem) {
+  .workspace {
+    padding-block: var(--space-8);
+  }
+
+  .practiceSurface {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-8);
+    padding-block: var(--space-8);
+  }
+
+  .timer {
+    min-height: 14rem;
+  }
+}
