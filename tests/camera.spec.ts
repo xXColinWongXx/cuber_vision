@@ -1,67 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-type CameraTestState = {
-  calls: MediaStreamConstraints[];
-  stops: number;
-  resolve: (index: number) => void;
-  end: () => void;
-};
-type CameraTestWindow = Window & { cameraTest: CameraTestState };
-
-async function syntheticCamera(page: Page, options: { error?: string; delayed?: boolean; fallback?: boolean; playbackError?: boolean; width?: number; height?: number; reportedWidth?: number; reportedHeight?: number } = {}) {
-  await page.addInitScript((options) => {
-    const calls: MediaStreamConstraints[] = [];
-    const pending: (() => void)[] = [];
-    let current: MediaStreamTrack | null = null;
-    const state: CameraTestState = {
-      calls, stops: 0,
-      resolve: (index) => pending[index](),
-      end: () => current?.dispatchEvent(new Event("ended")),
-    };
-    (window as unknown as CameraTestWindow).cameraTest = state;
-    if (options.fallback) {
-      Object.defineProperty(HTMLVideoElement.prototype, "requestVideoFrameCallback", { value: undefined, configurable: true });
-    }
-    if (options.playbackError) {
-      HTMLMediaElement.prototype.play = async () => { throw new DOMException("Playback failed", "NotSupportedError"); };
-    }
-    navigator.mediaDevices.enumerateDevices = async () => [
-      { kind: "videoinput", deviceId: "camera-a", label: "Desk camera", groupId: "a", toJSON: () => ({}) },
-      { kind: "videoinput", deviceId: "camera-b", label: "Side camera", groupId: "b", toJSON: () => ({}) },
-    ];
-    navigator.mediaDevices.getUserMedia = async (constraints) => {
-      calls.push(constraints ?? {});
-      if (options.error && calls.length === 1) throw new DOMException("Synthetic camera error", options.error);
-      return new Promise<MediaStream>((resolve) => {
-        const grant = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = options.width ?? 640;
-          canvas.height = options.height ?? 480;
-          const context = canvas.getContext("2d")!;
-          let frame = 0;
-          const paint = () => {
-            context.fillStyle = frame++ % 2 ? "#216354" : "#596760";
-            context.fillRect(0, 0, canvas.width, canvas.height);
-          };
-          paint();
-          const stream = canvas.captureStream(15);
-          const track = stream.getVideoTracks()[0];
-          current = track;
-          const interval = setInterval(paint, 66);
-          const originalStop = track.stop.bind(track);
-          track.stop = () => { clearInterval(interval); state.stops += 1; originalStop(); };
-          const videoConstraints = constraints?.video;
-          const selection = typeof videoConstraints === "object" ? videoConstraints.deviceId : undefined;
-          const deviceId = typeof selection === "object" && "exact" in selection ? String(selection.exact) : "camera-a";
-          track.getSettings = () => ({ width: options.reportedWidth ?? canvas.width, height: options.reportedHeight ?? canvas.height, frameRate: 15, deviceId });
-          resolve(stream);
-        };
-        if (options.delayed) pending.push(grant);
-        else grant();
-      });
-    };
-  }, options);
-}
+import { syntheticCamera, type CameraTestWindow } from "./support/synthetic-camera";
 
 const mockState = (page: Page) => page.evaluate(() => {
   const { calls, stops } = (window as unknown as CameraTestWindow).cameraTest;
@@ -97,7 +36,7 @@ for (const [error, message] of [
     await syntheticCamera(page, { error });
     await page.goto("/");
     await page.getByRole("button", { name: "Enable camera" }).click();
-    await expect(page.getByRole("status")).toContainText(message);
+    await expect(page.getByRole("status", { name: "Camera status" })).toContainText(message);
     expect((await mockState(page)).calls).toHaveLength(1);
     await page.getByRole("button", { name: "Retry camera" }).click();
     await expect(page.locator("video")).toBeVisible();
@@ -109,7 +48,7 @@ test("cancel abandons a permission request and stops the late stream", async ({ 
   await syntheticCamera(page, { delayed: true });
   await page.goto("/");
   await page.getByRole("button", { name: "Enable camera" }).click();
-  await expect(page.getByRole("status")).toContainText("Requesting camera access");
+  await expect(page.getByRole("status", { name: "Camera status" })).toContainText("Requesting camera access");
   await page.getByRole("button", { name: "Cancel request" }).click();
   await page.evaluate(() => (window as unknown as CameraTestWindow).cameraTest.resolve(0));
   await expect.poll(async () => (await mockState(page)).stops).toBe(1);
@@ -128,7 +67,7 @@ test("switches devices and handles track termination", async ({ page }) => {
   expect(state.stops).toBe(1);
   expect(state.calls[1].video).toMatchObject({ deviceId: { exact: "camera-b" } });
   await page.evaluate(() => (window as unknown as CameraTestWindow).cameraTest.end());
-  await expect(page.getByRole("status")).toContainText("Camera disconnected");
+  await expect(page.getByRole("status", { name: "Camera status" })).toContainText("Camera disconnected");
   await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
   expect((await mockState(page)).stops).toBe(2);
 });
@@ -156,7 +95,7 @@ test("playback errors release the stream and offer retry", async ({ page }) => {
   await syntheticCamera(page, { playbackError: true });
   await page.goto("/");
   await page.getByRole("button", { name: "Enable camera" }).click();
-  await expect(page.getByRole("status")).toContainText("Camera preview could not play");
+  await expect(page.getByRole("status", { name: "Camera status" })).toContainText("Camera preview could not play");
   await expect(page.getByRole("button", { name: "Retry camera" })).toBeVisible();
   expect((await mockState(page)).stops).toBe(1);
 });
