@@ -1,7 +1,5 @@
 .workspace {
-  max-width: var(--content-width);
-  margin-inline: auto;
-  padding: var(--space-12) var(--page-gutter);
+  padding: var(--space-6) var(--page-gutter);
 }
 
 .context {
@@ -10,7 +8,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-6);
-  padding-bottom: var(--space-8);
+  padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
 }
 
@@ -42,10 +40,11 @@
 
 .practiceSurface {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: center;
-  gap: var(--space-12);
-  padding-block: var(--space-12);
+  gap: clamp(1.5rem, 3vw, 3rem);
+  padding-block: var(--space-6);
+  min-height: min(42rem, calc(100svh - 14rem));
 }
 
 .workspace h2 {
@@ -65,7 +64,7 @@
 .time {
   margin-block: var(--space-4);
   font-family: var(--font-numerals);
-  font-size: clamp(4rem, 7vw, 6rem);
+  font-size: clamp(5rem, 10vw, 10rem);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.06em;
@@ -77,53 +76,29 @@
   font-size: 0.875rem;
 }
 
-.camera h2 {
-  margin-bottom: var(--space-4);
-}
-
-.cameraViewport {
-  display: grid;
-  min-height: 12rem;
-  aspect-ratio: 4 / 3;
-  place-items: center;
-  padding: var(--space-6);
-  border: 1px solid var(--border);
-  border-radius: var(--space-1);
-  background: var(--surface);
-  text-align: center;
-}
-
-.cameraMessage {
-  max-width: 16rem;
-  font-size: 0.875rem;
-}
-
-.cameraMessage p + p {
-  margin-top: var(--space-2);
-}
-
 .statistics {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-6);
-  padding-top: var(--space-6);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }
 
 @media (max-width: 48rem) {
   .workspace {
-    padding-block: var(--space-8);
+    padding-block: var(--space-4);
   }
 
   .practiceSurface {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-8);
-    padding-block: var(--space-8);
+    min-height: 0;
+    gap: var(--space-6);
+    padding-block: var(--space-4);
   }
 
   .timer {
-    min-height: 14rem;
+    min-height: 11rem;
   }
 }

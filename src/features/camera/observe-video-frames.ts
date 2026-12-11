@@ -1,0 +1,60 @@
+export type VideoFrameObservation = {
+  source: "video-frame" | "playback-time";
+  sequence: number;
+  observedAtMs: number;
+  mediaTimeSeconds: number;
+  width: number;
+  height: number;
+  presentedFrames?: number;
+  presentationTimeMs?: number;
+  expectedDisplayTimeMs?: number;
+  discontinuity: boolean;
+};
+
+export function observeVideoFrames(
+  video: HTMLVideoElement,
+  onFrame: (observation: VideoFrameObservation) => void,
+) {
+  const native = typeof video.requestVideoFrameCallback === "function";
+  let handle = 0;
+  let stopped = false;
+  let previousTime = -1;
+  let sequence = 0;
+
+  function deliver(now: number, mediaTime: number, metadata?: VideoFrameCallbackMetadata) {
+    if (stopped || video.readyState < 2 || video.paused || video.ended || !Number.isFinite(mediaTime) || mediaTime === previousTime) return;
+    const discontinuity = previousTime >= 0 && mediaTime < previousTime;
+    previousTime = mediaTime;
+    onFrame({
+      source: native ? "video-frame" : "playback-time",
+      sequence: ++sequence,
+      observedAtMs: now,
+      mediaTimeSeconds: mediaTime,
+      width: metadata?.width ?? video.videoWidth,
+      height: metadata?.height ?? video.videoHeight,
+      presentedFrames: metadata?.presentedFrames,
+      presentationTimeMs: metadata?.presentationTime,
+      expectedDisplayTimeMs: metadata?.expectedDisplayTime,
+      discontinuity,
+    });
+  }
+
+  function frame(now: number, metadata: VideoFrameCallbackMetadata) {
+    if (stopped) return;
+    deliver(now, metadata.mediaTime, metadata);
+    if (!stopped) handle = video.requestVideoFrameCallback(frame);
+  }
+
+  function animation(now: number) {
+    if (stopped) return;
+    deliver(now, video.currentTime);
+    if (!stopped) handle = requestAnimationFrame(animation);
+  }
+
+  handle = native ? video.requestVideoFrameCallback(frame) : requestAnimationFrame(animation);
+  return () => {
+    stopped = true;
+    if (native) video.cancelVideoFrameCallback(handle);
+    else cancelAnimationFrame(handle);
+  };
+}
