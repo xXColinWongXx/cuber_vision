@@ -29,7 +29,7 @@ test("loads an honest inactive workspace without camera access or external reque
   await expect(page.getByText("Session history and statistics are not available yet.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
   await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
-  await expect(page.locator("canvas")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Enable tracking" })).toBeDisabled();
   await page.keyboard.press("Space");
   await expect(page.getByText("No recorded time", { exact: true })).toBeAttached();
   expect(cameraRequests).toBe(0);
