@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useHandTracking } from "../vision/use-hand-tracking";
+import { TrackingControls } from "../vision/tracking-controls";
 import { observeVideoFrames } from "./observe-video-frames";
 import { useMirrorPreference } from "./use-mirror-preference";
 import { useCamera } from "./use-camera";
@@ -12,6 +14,7 @@ export function CameraPreview() {
   const [readyStream, setReadyStream] = useState<MediaStream | null>(null);
   const stream = state.stream;
   const [mirrored, setMirrored] = useMirrorPreference();
+  const { canvas: overlayRef, processFrame: processTrackingFrame, ...tracking } = useHandTracking(videoRef, stream, mirrored, state.muted);
   const [dimensions, setDimensions] = useState<{ stream: MediaStream | null; ratio: number }>({ stream: null, ratio: 16 / 9 });
 
   function updateDimensions(video: HTMLVideoElement) {
@@ -27,7 +30,8 @@ export function CameraPreview() {
     let cancelled = false;
     let receivedFrame = false;
     video.srcObject = stream;
-    const stopFrames = observeVideoFrames(video, () => {
+    const stopFrames = observeVideoFrames(video, (frame) => {
+      processTrackingFrame(frame);
       if (!receivedFrame) {
         receivedFrame = true;
         setReadyStream(stream);
@@ -42,7 +46,7 @@ export function CameraPreview() {
       video.pause();
       video.srcObject = null;
     };
-  }, [stream, failPreview]);
+  }, [stream, failPreview, processTrackingFrame]);
 
   const active = state.status === "active";
   const requesting = state.status === "requesting";
@@ -79,9 +83,10 @@ export function CameraPreview() {
           onResize={(event) => updateDimensions(event.currentTarget)}
           onError={() => { if (stream) failPreview(stream); }}
         />
+        <canvas ref={overlayRef} className={styles.overlay} aria-hidden="true" />
         {!ready && <p className={styles.message} aria-hidden="true">{message}</p>}
       </div>
-      <p role="status" className="sr-only">{message}</p>
+      <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
       <div className={styles.controls}>
         <div className={styles.actions}>
           {active || requesting ? (
@@ -109,6 +114,16 @@ export function CameraPreview() {
         <p className={styles.settings}>
           {active ? (settingsText ? `Negotiated: ${settingsText}` : "Camera settings not reported.") : "Live preview stays on this device."}
         </p>
+        <TrackingControls
+          available={ready}
+          enabled={tracking.enabled}
+          state={tracking.state}
+          diagnostics={tracking.diagnostics}
+          overlay={tracking.overlay}
+          onStart={tracking.start}
+          onStop={tracking.stop}
+          onOverlay={tracking.setOverlay}
+        />
       </div>
     </section>
   );

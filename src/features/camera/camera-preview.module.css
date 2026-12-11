@@ -19,7 +19,7 @@
 .viewport {
   position: relative;
   display: grid;
-  width: min(100%, calc(max(12rem, 100svh - 24rem) * var(--video-aspect)));
+  width: min(100%, calc(max(12rem, 100svh - 30rem) * var(--video-aspect)));
   aspect-ratio: var(--video-aspect);
   margin-inline: auto;
   place-items: center;
@@ -119,4 +119,12 @@
   .viewport {
     width: min(100%, calc(60svh * var(--video-aspect)));
   }
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
