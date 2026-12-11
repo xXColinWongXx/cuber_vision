@@ -17,8 +17,7 @@
   --space-6: 1.5rem;
   --space-8: 2rem;
   --space-12: 3rem;
-  --page-gutter: clamp(1rem, 4vw, 3rem);
-  --content-width: 72rem;
+  --page-gutter: clamp(1.5rem, 2.1vw, 2.5rem);
 }
 
 @theme inline {
@@ -72,9 +71,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  max-width: var(--content-width);
-  min-height: 5rem;
-  margin-inline: auto;
+  min-height: 4rem;
   padding-inline: var(--page-gutter);
 }
 
@@ -83,10 +80,6 @@ body {
   font-weight: 650;
   letter-spacing: -0.04em;
   white-space: nowrap;
-}
-
-.wordmark span {
-  color: var(--accent);
 }
 
 .nav-link {
@@ -102,4 +95,10 @@ body {
 
 .nav-link:hover {
   color: var(--foreground);
+}
+
+@media (max-width: 48rem) {
+  :root {
+    --page-gutter: 1rem;
+  }
 }
