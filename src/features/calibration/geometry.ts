@@ -26,9 +26,9 @@ export function changeRegion(regions: Regions, sensor: Sensor, start: Region, de
 
 export type Palm = { center: Point; width: number; length: number; angle: number; normal: [number, number, number]; anchors: Point[] };
 const palmIndices = [0, 5, 9, 13, 17];
-export function palmGeometry(hand: HandObservation["hands"][number], width: number, height: number): Palm | null {
+export function palmGeometry(hand: HandObservation["hands"][number], width: number, height: number, anchorsOnly = false): Palm | null {
   const points = hand.landmarks;
-  if (points.length !== 21 || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || points.some((p) => ![p.x, p.y, p.z].every(Number.isFinite) || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1)) return null;
+  if (points.length !== 21 || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || points.some((p, i) => (!anchorsOnly || palmIndices.includes(i)) && (![p.x, p.y, p.z].every(Number.isFinite) || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1))) return null;
   const aspect = height / width;
   const vector = (a: number, b: number) => [points[b].x - points[a].x, (points[b].y - points[a].y) * aspect, points[b].z - points[a].z];
   const across = vector(5, 17), along = vector(0, 9);

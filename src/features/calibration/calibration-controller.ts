@@ -1,3 +1,4 @@
+import { defaults, type SensorSettings } from "./sensor-settings";
 import type { HandObservation } from "../vision/hand-observation";
 import { assignHands, initialRegions, occupancy, palmGeometry, validRegions, type Regions } from "./geometry";
 import { type Reference, type ReferenceKind } from "./sampling";
@@ -5,9 +6,9 @@ import { createReferenceCapture, type CapturePhase } from "./reference-capture";
 import { cameraChanged, parseProfile, type CalibrationProfile, type CameraConfiguration } from "./profile";
 
 export type CalibrationStage = "idle" | "setup" | "regions" | ReferenceKind | "review";
-export type CalibrationState = { stage: CalibrationStage; regions: Regions; references: Partial<Record<ReferenceKind, Reference>>; collecting: boolean; progress: number; count: number; message: string; assignment: string; saved: CalibrationProfile | null; storageMessage: string; mismatch: boolean; durationMs: number; preparationMs: number; capturePhase: CapturePhase; countdown: number; expanded: boolean; occupied: { left: boolean; right: boolean } };
+export type CalibrationState = { settings: SensorSettings; settingsMessage: string; stage: CalibrationStage; regions: Regions; references: Partial<Record<ReferenceKind, Reference>>; collecting: boolean; progress: number; count: number; message: string; assignment: string; saved: CalibrationProfile | null; storageMessage: string; mismatch: boolean; durationMs: number; preparationMs: number; capturePhase: CapturePhase; countdown: number; expanded: boolean; occupied: { left: boolean; right: boolean } };
 export function createCalibrationController(now = () => performance.now()) {
-  let state: CalibrationState = { stage: "idle", regions: structuredClone(initialRegions), references: {}, collecting: false, progress: 0, count: 0, message: "", assignment: "No current observations.", saved: null, storageMessage: "No saved calibration.", mismatch: false, durationMs: 2500, preparationMs: 5000, capturePhase: "idle", countdown: 0, expanded: false, occupied: { left: false, right: false } };
+  let state: CalibrationState = { settings: defaults, settingsMessage: "", stage: "idle", regions: structuredClone(initialRegions), references: {}, collecting: false, progress: 0, count: 0, message: "", assignment: "No current observations.", saved: null, storageMessage: "No saved calibration.", mismatch: false, durationMs: 2500, preparationMs: 5000, capturePhase: "idle", countdown: 0, expanded: false, occupied: { left: false, right: false } };
   const listeners = new Set<() => void>();
   let latest: HandObservation | null = null;
   let camera: CameraConfiguration | null = null;
@@ -67,6 +68,11 @@ export function createCalibrationController(now = () => performance.now()) {
       }
     },
     setExpanded(expanded: boolean) { if (state.stage !== "idle") publish({ expanded }); },
+    settings(settings: SensorSettings, settingsMessage = "") { publish({ settings, settingsMessage }); },
+    startStandard(regions: Regions) {
+      if (state.stage === "idle") publish({ stage: "regions", regions, message: "", settingsMessage: "", capturePhase: "idle" });
+    },
+    finishStandard() { interrupt(""); },
     begin() { capture = null; publish({ stage: "setup", regions: state.saved?.regions ?? structuredClone(initialRegions), references: {}, collecting: false, capturePhase: "idle", count: 0, progress: 0, message: "" }); },
     cancel() { interrupt("Calibration cancelled. Saved calibration is unchanged."); },
     setRegions(regions: Regions) {
