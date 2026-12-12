@@ -139,3 +139,49 @@
 :global([data-calibrating="true"]) .review div { display: grid; grid-template-columns: 1fr auto; }
 :global([data-calibrating="true"]) .review dd { grid-column: 1; }
 :global([data-calibrating="true"]) .review button { grid-column: 2; grid-row: 1 / 3; }
+
+.region[data-state] {
+  border-color: #cbd1d5;
+  border-style: dotted;
+  background: transparent;
+}
+
+.region:is([data-state="contact"], [data-state="active"]) {
+  border: 3px solid #67edaa;
+  background: rgb(38 193 113 / 12%);
+}
+
+.region[data-state="released"] {
+  border: 2px dashed #efc783;
+}
+
+.region[data-state] .sensorLabel {
+  background: #172027;
+  color: #e0e4e7;
+  font-weight: 600;
+  font-size: clamp(0.75rem, 1.4vw, 1rem);
+  max-width: none;
+  white-space: nowrap;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.region:is([data-state="contact"], [data-state="active"]) .sensorLabel {
+  color: #88ffc0;
+}
+
+.region[data-state="released"] .sensorLabel {
+  color: #ffda98;
+}
+
+.diagnostics {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  font-size: 0.8rem;
+}
+
+.diagnostics summary {
+  cursor: pointer;
+}
+
+.diagnostics[open] { flex-basis: 100%; }

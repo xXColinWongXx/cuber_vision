@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { HandObservation } from "../vision/hand-observation";
 import { createCalibrationController } from "./calibration-controller";
+import { loadSettings, settingsKey, type SensorSettings } from "./sensor-settings";
 import { loadProfile, profileKey, saveProfile } from "./profile";
 
 export function useCalibration(stream: MediaStream | null, width: number, height: number, deviceId: string, facingMode: string) {
   const [controller] = useState(() => createCalibrationController());
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot);
   useEffect(() => {
+    controller.settings(loadSettings());
     try { const { profile, message } = loadProfile(localStorage); controller.restore(profile, message); }
     catch { controller.restore(null, "Local storage is unavailable. Calibration is available for this page only."); }
     const interval = setInterval(controller.tick, 250);
@@ -31,5 +33,16 @@ export function useCalibration(stream: MediaStream | null, width: number, height
   function remove() {
     try { localStorage.removeItem(profileKey); controller.deleted(true); } catch { controller.deleted(false); }
   }
-  return { state, controller, observe, save, remove };
+  function updateSettings(patch: Partial<SensorSettings>) {
+    const next = { ...state.settings, ...patch };
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(next));
+      controller.settings(next, patch.setup ? "Sensor regions saved." : "");
+    } catch { controller.settings(next, "Storage unavailable. Changes apply to this page only."); }
+  }
+  function saveStandard() {
+    updateSettings({ setup: { regions: state.regions, camera: { width, height, deviceId, facingMode } } });
+    controller.finishStandard();
+  }
+  return { state, controller, observe, save, remove, updateSettings, saveStandard };
 }
