@@ -1,3 +1,4 @@
+import { displayPoint } from "../camera/preview-transform";
 import type { HandObservation } from "./hand-observation";
 
 export const handConnections = [
@@ -8,14 +9,9 @@ export const handConnections = [
   [13, 17], [0, 17], [17, 18], [18, 19], [19, 20],
 ];
 
-export function displayPoint(x: number, y: number, sourceWidth: number, sourceHeight: number, width: number, height: number, mirrored: boolean) {
-  const scale = Math.min(width / sourceWidth, height / sourceHeight);
-  const fittedWidth = sourceWidth * scale;
-  const fittedHeight = sourceHeight * scale;
-  return { x: (width - fittedWidth) / 2 + (mirrored ? 1 - x : x) * fittedWidth, y: (height - fittedHeight) / 2 + y * fittedHeight };
-}
+export { displayPoint } from "../camera/preview-transform";
 
-export function drawHands(canvas: HTMLCanvasElement, observation: HandObservation | null, mirrored: boolean) {
+export function drawHands(canvas: HTMLCanvasElement, observation: HandObservation | null, mirrored: boolean, flipped = false) {
   const { width, height } = canvas.getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;
   const pixelWidth = Math.round(width * ratio);
@@ -27,7 +23,7 @@ export function drawHands(canvas: HTMLCanvasElement, observation: HandObservatio
   context.clearRect(0, 0, width, height);
   if (!observation || !width || !height || observation.frame.width <= 0 || observation.frame.height <= 0) return;
   observation.hands.forEach((hand, index) => {
-    const point = (i: number) => displayPoint(hand.landmarks[i].x, hand.landmarks[i].y, observation.frame.width, observation.frame.height, width, height, mirrored);
+    const point = (i: number) => displayPoint(hand.landmarks[i].x, hand.landmarks[i].y, observation.frame.width, observation.frame.height, width, height, mirrored, flipped);
     context.lineCap = "round";
     context.setLineDash(index ? [5, 3] : []);
     for (const [color, lineWidth] of [["#10251f", 5], [index ? "#f5cc75" : "#b6f1df", 2]] as const) {

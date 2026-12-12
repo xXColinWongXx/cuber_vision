@@ -7,11 +7,11 @@ import { drawHands } from "./draw-hands";
 import { createTrackingSession, type TrackingDiagnostics, type TrackingState } from "./tracking-session";
 import { createWorkerDetector } from "./worker-detector";
 
-export function useHandTracking(video: RefObject<HTMLVideoElement | null>, stream: MediaStream | null, mirrored: boolean, muted: boolean) {
+export function useHandTracking(video: RefObject<HTMLVideoElement | null>, stream: MediaStream | null, mirrored: boolean, muted: boolean, flipped: boolean, onObservation: (observation: HandObservation | null) => void) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const session = useRef<ReturnType<typeof createTrackingSession> | null>(null);
   const observation = useRef<HandObservation | null>(null);
-  const presentation = useRef({ mirrored, visible: true });
+  const presentation = useRef({ mirrored, flipped, visible: true });
   const [request, setRequest] = useState<{ stream: MediaStream; id: number } | null>(null);
   const [state, setState] = useState<TrackingState | null>(null);
   const [diagnostics, setDiagnostics] = useState<TrackingDiagnostics | null>(null);
@@ -19,13 +19,13 @@ export function useHandTracking(video: RefObject<HTMLVideoElement | null>, strea
   const enabled = Boolean(stream && request?.stream === stream && !muted);
 
   const render = useCallback(() => {
-    if (canvas.current) drawHands(canvas.current, presentation.current.visible ? observation.current : null, presentation.current.mirrored);
+    if (canvas.current) drawHands(canvas.current, presentation.current.visible ? observation.current : null, presentation.current.mirrored, presentation.current.flipped);
   }, []);
 
   useEffect(() => {
-    presentation.current = { mirrored, visible: overlay };
+    presentation.current = { mirrored, flipped, visible: overlay };
     render();
-  }, [mirrored, overlay, render]);
+  }, [mirrored, flipped, overlay, render]);
 
   useEffect(() => {
     const element = canvas.current;
@@ -40,6 +40,7 @@ export function useHandTracking(video: RefObject<HTMLVideoElement | null>, strea
     if (!enabled) { observation.current = null; render(); return; }
     const activeSession = createTrackingSession(createWorkerDetector, setState, (next) => {
       observation.current = next;
+      onObservation(next);
       render();
     });
     session.current = activeSession;
@@ -52,7 +53,7 @@ export function useHandTracking(video: RefObject<HTMLVideoElement | null>, strea
       activeSession.stop();
       session.current = null;
     };
-  }, [enabled, request, render]);
+  }, [enabled, request, render, onObservation]);
 
   const processFrame = useCallback((frame: VideoFrameObservation) => {
     if (video.current) session.current?.process(video.current, frame);

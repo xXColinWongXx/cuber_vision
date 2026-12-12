@@ -102,3 +102,9 @@
     min-height: 11rem;
   }
 }
+
+.workspace:has([data-calibrating="true"]) { padding-block: var(--space-3); }
+.workspace:has([data-calibrating="true"]) .context,
+.workspace:has([data-calibrating="true"]) .timer,
+.workspace:has([data-calibrating="true"]) .statistics { display: none; }
+.workspace:has([data-calibrating="true"]) .practiceSurface { display: block; min-height: 0; padding-block: 0; }

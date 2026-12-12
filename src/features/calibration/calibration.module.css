@@ -1,0 +1,141 @@
+.overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.region {
+  position: absolute;
+  border: 2px dashed #f5cc75;
+  box-shadow: 0 0 0 1px #10251f;
+}
+
+.sensorLabel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 5px;
+  background: #10251f;
+  color: #fff;
+  font-size: 0.75rem;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.move,
+.resize {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border: 0;
+}
+
+.move {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: move;
+  background: transparent;
+}
+
+.resize {
+  right: -2px;
+  bottom: -2px;
+  width: 44px;
+  height: 44px;
+  background: #10251f;
+  color: #fff;
+  cursor: nwse-resize;
+  font-size: 1.25rem;
+}
+
+.controls {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.controls h3,
+.controls h4 {
+  font-size: inherit;
+  font-weight: 600;
+  margin-bottom: var(--space-2);
+}
+
+.controls p {
+  color: var(--muted);
+  margin-block: var(--space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block: var(--space-3);
+}
+
+.controls button,
+.controls input,
+.controls select {
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: var(--space-1);
+  background: var(--background);
+  color: var(--foreground);
+  padding: var(--space-2);
+  font: inherit;
+}
+
+.controls button { cursor: pointer; }
+.controls button:disabled { color: var(--muted); cursor: not-allowed; }
+.controls button:hover:not(:disabled) { background: var(--surface); }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3); }
+.fields fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); border: 0; min-width: 0; }
+.fields legend { margin-bottom: var(--space-2); }
+.fields label { display: grid; gap: var(--space-1); min-width: 0; }
+.fields input { width: 100%; }
+.interval { display: flex; gap: var(--space-2); align-items: center; margin-block: var(--space-2); }
+.controls progress { display: block; width: 100%; margin-block: var(--space-2); }
+.review { display: grid; gap: var(--space-2); }
+.review div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.controls summary { cursor: pointer; padding-block: var(--space-2); }
+
+.idle { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.idle h3, .idle p, .idle .actions { margin: 0; }
+.idle p:empty { display: none; }
+
+.selected { border-style: solid; box-shadow: 0 0 0 2px #10251f, 0 0 0 4px #fff; }
+.numeric { margin-block: var(--space-2); }
+.captureSettings { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-block: var(--space-2); }
+.captureSettings label { display: grid; gap: var(--space-1); min-width: 0; }
+.captureSettings select { width: 100%; min-width: 0; }
+.audio { display: flex; align-items: center; gap: var(--space-2); margin-block: var(--space-2); }
+.audio input { min-height: 0; }
+.prompt {
+  position: absolute;
+  top: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 1.5rem);
+  width: max-content;
+  display: grid;
+  gap: var(--space-1);
+  background: #10251f;
+  color: #fff;
+  border: 1px solid #fff;
+  padding: var(--space-2) var(--space-4);
+  text-align: center;
+  pointer-events: none;
+  font-size: 0.875rem;
+}
+.prompt strong { font-size: clamp(1.1rem, 2.2vw, 1.75rem); }
+.prompt progress { width: 100%; height: 0.5rem; accent-color: #f5cc75; }
+.prompt[data-phase="moving"] { border: 3px solid #f5cc75; }
+.prompt[data-phase="failure"], .prompt[data-phase="paused"] { border-style: dashed; }
+:global([data-calibrating="true"]) .controls { margin: 0; padding-top: 0; border: 0; }
+:global([data-calibrating="true"]) .controls p { line-height: 1.4; }
+:global([data-calibrating="true"]) .review div { display: grid; grid-template-columns: 1fr auto; }
+:global([data-calibrating="true"]) .review dd { grid-column: 1; }
+:global([data-calibrating="true"]) .review button { grid-column: 2; grid-row: 1 / 3; }

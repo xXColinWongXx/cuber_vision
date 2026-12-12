@@ -1,10 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCalibration } from "../calibration/use-calibration";
+import { CalibrationControls } from "../calibration/calibration-controls";
+import { CapturePrompt } from "../calibration/capture-prompt";
+import { SensorOverlay } from "../calibration/sensor-overlay";
 import { useHandTracking } from "../vision/use-hand-tracking";
 import { TrackingControls } from "../vision/tracking-controls";
 import { observeVideoFrames } from "./observe-video-frames";
-import { useMirrorPreference } from "./use-mirror-preference";
+import { useCameraOrientation } from "./use-mirror-preference";
 import { useCamera } from "./use-camera";
 import styles from "./camera-preview.module.css";
 
@@ -13,14 +17,39 @@ export function CameraPreview() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [readyStream, setReadyStream] = useState<MediaStream | null>(null);
   const stream = state.stream;
-  const [mirrored, setMirrored] = useMirrorPreference();
-  const { canvas: overlayRef, processFrame: processTrackingFrame, ...tracking } = useHandTracking(videoRef, stream, mirrored, state.muted);
-  const [dimensions, setDimensions] = useState<{ stream: MediaStream | null; ratio: number }>({ stream: null, ratio: 16 / 9 });
+  const { mirrored, flipped, setMirrored, setFlipped } = useCameraOrientation();
+  const cameraRef = useRef<HTMLElement>(null);
+  const [dimensions, setDimensions] = useState<{ stream: MediaStream | null; ratio: number; width: number; height: number }>({ stream: null, ratio: 16 / 9, width: 0, height: 0 });
+  const sourceWidth = dimensions.stream === stream ? dimensions.width : state.settings?.width ?? 0;
+  const sourceHeight = dimensions.stream === stream ? dimensions.height : state.settings?.height ?? 0;
+  const calibration = useCalibration(stream, sourceWidth, sourceHeight, state.settings?.deviceId ?? "", state.settings?.facingMode ?? "");
+  const { canvas: overlayRef, processFrame: processTrackingFrame, ...tracking } = useHandTracking(videoRef, stream, mirrored, state.muted, flipped, calibration.observe);
+
+  const { expanded } = calibration.state;
+  const { setExpanded } = calibration.controller;
+  const calibrating = calibration.state.stage !== "idle";
+  useEffect(() => { calibration.controller.setTracking(tracking.enabled && tracking.state?.status === "active"); }, [calibration.controller, tracking.enabled, tracking.state?.status]);
+  useEffect(() => {
+    if (!expanded || !calibrating) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const root = cameraRef.current;
+    root?.querySelector<HTMLButtonElement>('[data-expand]')?.focus();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setExpanded(false); return; }
+      if (event.key !== "Tab" || !root) return;
+      const controls = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), summary')].filter((element) => element.tabIndex >= 0 && element.getClientRects().length);
+      const first = controls[0], last = controls.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("keydown", key); previous?.focus(); };
+  }, [expanded, calibrating, setExpanded]);
 
   function updateDimensions(video: HTMLVideoElement) {
     if (video.videoWidth > 0 && video.videoHeight > 0 && video.srcObject === stream) {
       const ratio = video.videoWidth / video.videoHeight;
-      setDimensions((previous) => previous.stream === stream && previous.ratio === ratio ? previous : { stream, ratio });
+      setDimensions((previous) => previous.stream === stream && previous.width === video.videoWidth && previous.height === video.videoHeight ? previous : { stream, ratio, width: video.videoWidth, height: video.videoHeight });
     }
   }
 
@@ -66,11 +95,13 @@ export function CameraPreview() {
   const showDevices = state.devices.length > 1 || (!active && missingSelection);
 
   return (
-    <section className={styles.camera} aria-labelledby="camera-heading">
+    <section ref={cameraRef} className={`${styles.camera} ${calibrating ? styles.calibrating : ""} ${expanded && calibrating ? styles.expanded : ""}`} data-calibrating={calibrating} aria-labelledby="camera-heading" role={expanded && calibrating ? "dialog" : undefined} aria-modal={expanded && calibrating ? true : undefined}>
       <div className={styles.heading}>
         <h2 id="camera-heading">Camera workspace</h2>
         <span>{active ? "Active" : requesting ? "Requesting access" : "Off"}</span>
+        {calibrating && <button type="button" data-expand onClick={() => setExpanded(!expanded)}>{expanded ? "Exit expanded view" : "Expand camera"}</button>}
       </div>
+      <div className={styles.previewColumn}>
       <div className={styles.viewport} style={{ "--video-aspect": aspectRatio } as CSSProperties}>
         <video
           ref={videoRef}
@@ -78,15 +109,19 @@ export function CameraPreview() {
           muted
           playsInline
           aria-label="Live camera preview"
-          className={`${styles.video} ${ready ? "" : styles.hidden} ${mirrored ? styles.mirrored : ""}`}
+          className={`${styles.video} ${ready ? "" : styles.hidden}`}
+          style={{ transform: `scale(${mirrored ? -1 : 1}, ${flipped ? -1 : 1})` }}
           onLoadedMetadata={(event) => updateDimensions(event.currentTarget)}
           onResize={(event) => updateDimensions(event.currentTarget)}
           onError={() => { if (stream) failPreview(stream); }}
         />
         <canvas ref={overlayRef} className={styles.overlay} aria-hidden="true" />
+        {ready && (calibration.state.stage !== "idle" || calibration.state.saved) && <SensorOverlay regions={calibration.state.regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
+        <CapturePrompt state={calibration.state} />
         {!ready && <p className={styles.message} aria-hidden="true">{message}</p>}
       </div>
       <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
+      <details className={styles.deviceControls} open={!calibrating}><summary>Camera & tracking controls</summary>
       <div className={styles.controls}>
         <div className={styles.actions}>
           {active || requesting ? (
@@ -100,6 +135,7 @@ export function CameraPreview() {
             <input type="checkbox" checked={mirrored} onChange={(event) => setMirrored(event.target.checked)} />
             Mirror preview
           </label>
+          <label className={styles.mirror}><input type="checkbox" checked={flipped} onChange={(event) => setFlipped(event.target.checked)} /> Flip vertically</label>
           {showDevices && (
             <label className={styles.device}>
               <span className="sr-only">Camera device</span>
@@ -124,7 +160,9 @@ export function CameraPreview() {
           onStop={tracking.stop}
           onOverlay={tracking.setOverlay}
         />
+      </div></details>
       </div>
+      <div className={styles.calibrationPanel}><CalibrationControls state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
     </section>
   );
 }
