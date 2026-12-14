@@ -1,6 +1,7 @@
+import { degrees, posture, type Placement, type Flat, type Reference } from "./placement";
 import { coherentStep, createVirtualSensor, type Feature, virtualLimits, type VirtualSetup } from "./virtual-sensor";
 import { palmArea } from "./palm-area";
-import { type Point, distance, occupancy, palmGeometry, sensors, type Palm, type Sensor } from "../calibration/geometry";
+import { validRegions, type Point, distance, occupancy, palmGeometry, sensors, type Palm, type Sensor } from "../calibration/geometry";
 import type { CalibrationProfile } from "../calibration/profile";
 import type { FeatureSummary } from "../calibration/sampling";
 import type { HandObservation } from "./hand-observation";
@@ -15,6 +16,8 @@ export const contactDefaults = {
 type State = "active" | "contact" | "released" | "unknown";
 type Metrics = { x: number; y: number; width: number; angle: number; overlap: number; speed: number | null; inside: boolean; polygon?: Point[]; rest?: number; hover?: number };
 export type ContactObservation = {
+  candidates?: { id: number; area: number; inside: boolean }[];
+  placement?: Placement; flat?: Flat;
   feature?: Feature;
   phase?: string;
   motion?: NonNullable<ReturnType<ReturnType<typeof createVirtualSensor>["evaluate"]>>["motion"];
@@ -69,6 +72,8 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
       const previous = prior;
       prior = palm;
       if (!palm) { anchored = false; virtual?.reset(); }
+      const hull = palm && palmArea(palm.anchors, profile.regions[sensor]);
+      const feature = palm && hull ? { ...palm.center, width: palm.width, angle: palm.angle, area: hull.fraction, reacquired: !previous, step: coherentStep(previous, palm, aspect) } : undefined;
       function record(raw: State, reason: string, metrics: Metrics | null = null) {
         const since = raw === "unknown" ? null : raw === result.raw ? result.evidenceAtMs : time;
         const dwell = raw === "released" ? limits.releaseMs : limits.contactMs;
@@ -77,18 +82,16 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
           const pending = gap ? "Tracking gap restarted dwell" : "Awaiting confirmation";
           reason = pending + " · " + reason;
         }
-        result = { ...empty, raw, stable: confirmed === null ? "unknown" : raw, reason, fresh: true, observedAtMs: time, evidenceAtMs: since, confirmedAtMs: confirmed, metrics };
+        result = { ...empty, feature, raw, stable: confirmed === null ? "unknown" : raw, reason, fresh: true, observedAtMs: time, evidenceAtMs: since, confirmedAtMs: confirmed, metrics };
       }
       if (!palm) return record("unknown", missing);
       const { inside, overlap } = occupancy(palm, profile.regions[sensor]);
       const speed = previous ? distance(palm.center, previous.center, aspect) * 1000 / dt / (rest?.mean[2] ?? previous.width) : null;
       const metrics: Metrics = { ...palm.center, width: palm.width, angle: palm.angle, inside, overlap, speed };
       if (virtual) {
-        const hull = palmArea(palm.anchors, profile.regions[sensor]);
-        if (!hull) { reset("Degenerate palm polygon"); return; }
+        if (!hull || !feature) { reset("Degenerate palm polygon"); return; }
         metrics.polygon = hull.polygon;
         metrics.overlap = hull.fraction;
-        const feature = { ...palm.center, width: palm.width, area: hull.fraction, reacquired: !previous, step: coherentStep(previous, palm, aspect) };
         const decision = virtual.evaluate(feature, time)!;
         result = { ...empty, ...decision, feature, metrics, observedAtMs: time, fresh: true };
         if (gap) result.reason = "Tracking gap · " + decision.reason;
@@ -119,7 +122,7 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
     if (now - time > limits.ageMs || now < time) reset("Stale observation");
     return { left: channels.left.read(), right: channels.right.read() };
   }
-  function observe(observation: HandObservation, now: number) {
+  function observe(observation: HandObservation, now: number, reference?: Reference) {
     const { frame, sessionId } = observation;
     if (sessionId < session || (sessionId === session && frame.sequence <= sequence)) return read(now);
     const dt = frame.observedAtMs - time;
@@ -160,6 +163,9 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
       });
     };
     const options = { left: candidates("left"), right: candidates("right") };
+    const assigned = validRegions(profile.regions) && palms.length === 2 &&
+      sensors.every(side => options[side].length === 1 && occupancy(options[side][0], profile.regions[side]).inside) &&
+      options.left[0] !== options.right[0] && observation.hands[0].detectionIndex !== observation.hands[1].detectionIndex;
     for (const sensor of sensors) {
       const own = options[sensor], other = options[sensor === "left" ? "right" : "left"];
       const ambiguous = own.length > 1 || (own.length === 1 && other.includes(own[0]));
@@ -168,6 +174,24 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
       if (prior && palm && distance(prior.center, palm.center, aspect) > step(sensor, prior)) channels[sensor].reset();
       const missing = ambiguous ? "Ambiguous assignment" : detected.length !== palms.length ? "Invalid hand geometry" : palms.length ? "No palm in region or within reach" : "No visible hand";
       channels[sensor].evaluate(palm, dt, missing);
+      if (!palm) {
+        channels[sensor].read().candidates = detected.flatMap((candidate, i) => candidate ? [{
+          id: observation.hands[i].detectionIndex,
+          area: palmArea(candidate.anchors, profile.regions[sensor])?.fraction ?? 0,
+          inside: occupancy(candidate, profile.regions[sensor]).inside,
+        }] : []);
+        continue;
+      }
+      const hand = observation.hands[detected.indexOf(palm)];
+      const pose = posture(hand);
+      const reading = channels[sensor].read();
+      if (pose && reading.metrics) {
+        const { normal, label, curls, extended } = pose;
+        const ref = reference?.[sensor];
+        reading.flat = { normal, label };
+        reading.placement = { id: hand.detectionIndex, assigned, inside: reading.metrics.inside, label, curls, extended,
+          matched: ref?.label === label, deviation: ref ? degrees(normal, ref.normal) : null };
+      }
     }
     return read(now);
   }
