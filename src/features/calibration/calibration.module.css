@@ -185,3 +185,17 @@
 }
 
 .diagnostics[open] { flex-basis: 100%; }
+
+@media (min-width: 48.001rem) {
+  .idle {
+    margin-top: 6px;
+    padding-top: 6px;
+    gap: 2px 12px;
+    font-size: 0.8125rem;
+  }
+  .idle :is(button, select) { min-height: 34px; padding-block: 3px; }
+  .idle summary { padding-block: 3px; }
+  .idle details[open] { flex-basis: 100%; }
+  .idle p, .idle details { order: 1; }
+  .idle > select { width: 8rem; }
+}

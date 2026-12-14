@@ -1,3 +1,4 @@
+import { openHand, placementIssue, tiltLimit, minimumArea } from "../vision/placement";
 import { useCaptureAudio } from "./use-capture-audio";
 import type { CalibrationState, createCalibrationController } from "./calibration-controller";
 import { sensors, type Region } from "./geometry";
@@ -10,7 +11,11 @@ import { virtualLimits, presets, type Sensitivity } from "../vision/virtual-sens
 import { compareReferences } from "../vision/contact";
 import { delay, type Snapshot } from "../vision/use-contact";
 
+import type { EventSettings } from "../timer/palm-events";
+
 type Props = {
+  timing: EventSettings;
+  cameraHold: number;
   trial: ReturnType<typeof createTrialRecorder>;
   polygon: boolean;
   onPolygon: (visible: boolean) => void;
@@ -19,6 +24,7 @@ type Props = {
   onSaveStandard: () => void;
   cameraChanged: boolean;
   contact: Snapshot | null;
+  captureFlat: () => void; locked: boolean;
   state: CalibrationState;
   controller: ReturnType<typeof createCalibrationController>;
   cameraReady: boolean;
@@ -34,7 +40,7 @@ const instructions = {
   review: "Review the captured references before saving. These are your labeled poses, not verified surface contact.",
 };
 const titles = { setup: "Camera setup", regions: "Adjust sensors", rest: "Resting reference", hover: "Hovering reference", release: "Release movement", review: "Review calibration" };
-export function CalibrationControls({ trial, polygon, onPolygon, onSettings, onSetup, onSaveStandard, cameraChanged, contact, state, controller, cameraReady, onSave, onDelete }: Props) {
+export function CalibrationControls({ captureFlat, locked, timing, cameraHold, trial, polygon, onPolygon, onSettings, onSetup, onSaveStandard, cameraChanged, contact, state, controller, cameraReady, onSave, onDelete }: Props) {
   const stage = state.stage;
   const { mode, sensitivity } = state.settings;
   const standard = mode === "standard";
@@ -59,7 +65,7 @@ export function CalibrationControls({ trial, polygon, onPolygon, onSettings, onS
         <details>
           <summary>Placement and motion</summary>
           <label>Minimum palm area <select value={state.settings.placement ?? virtualLimits.placement} onChange={event => onSettings({ placement: Number(event.target.value) })}>
-            {[0.85, 0.9, 0.95].map(value => <option key={value} value={value}>{value * 100}%</option>)}
+            {[0.9, 0.93, 0.95].map(value => <option key={value} value={value}>{value * 100}%</option>)}
           </select></label>
           <label>Settling tolerance <select value={state.settings.tolerance ?? virtualLimits.tolerance} onChange={event => onSettings({ tolerance: Number(event.target.value) })}>
             {[0.08, 0.1, 0.12].map(value => <option key={value} value={value}>{value} palm widths</option>)}
@@ -68,8 +74,8 @@ export function CalibrationControls({ trial, polygon, onPolygon, onSettings, onS
           <button type="button" onClick={() => onSettings({ sensitivity: "balanced", placement: undefined, tolerance: undefined })}>Reset detector</button>
         </details>
         {cameraChanged && <p>Camera changed. Check sensor placement before use.</p>}
-        <p>Settled palms activate the sensors, even while hovering.</p>
-        {!contact && <p>{stage === "idle" ? "Enable tracking to test both sensors." : "Open Camera & tracking controls to enable tracking."}</p>}
+        <p>Still palms can activate while hovering.</p>
+        {!contact && stage !== "idle" && <p>Open Camera &amp; tracking controls to enable tracking.</p>}
       </>}
     </> : <>
     <p>{state.storageMessage}</p>
@@ -83,7 +89,15 @@ export function CalibrationControls({ trial, polygon, onPolygon, onSettings, onS
       {both ? standard ? "Both sensors active" : "Both sensors estimate contact" : sensors.map(sensor =>
         (sensor === "left" ? "Left " : "Right ") + (contact?.reading[sensor].stable ?? "unknown")).join(" · ")}
     </strong>}
-    {standard && <TrialControls trial={trial} settings={state.settings} available={Boolean(contact)} />}
+    {contact && stage === "idle" && <>
+      <button type="button" disabled={locked} onClick={captureFlat}>
+        {contact.capturing ? "Cancel flat capture" : contact.calibrated ? "Recapture flat hands" : "Capture flat hands"}
+      </button>
+      {contact.warning && <p>{contact.warning}</p>}
+      {contact.capturing ? <p role="status">Rest both palms face down in separate sensors. Keep fingers open and still for half a second.</p>
+        : !contact.calibrated && <p>Capture both hands flat before camera timing. Repeat if the camera moves.</p>}
+    </>}
+    {standard && <TrialControls timing={timing} cameraHold={cameraHold} trial={trial} settings={state.settings} available={Boolean(contact && !contact.capturing)} />}
     {contact && <Diagnostics contact={contact} sensitivity={sensitivity} />}
     {stage === "idle" && standard ? <button type="button" disabled={!cameraReady} onClick={onSetup}>Set up sensors</button> : stage === "idle" ? <div className={styles.actions}>
       <button type="button" onClick={controller.begin} disabled={!cameraReady}>{state.saved ? "Recalibrate" : "Calibrate sensors"}</button>
@@ -139,10 +153,16 @@ function Diagnostics({ contact, sensitivity }: { contact: Snapshot; sensitivity:
   return <details className={styles.diagnostics}>
       <summary>{standard ? "Virtual sensor diagnostics" : "Estimated contact diagnostics"}</summary>
       <p>Mode · {mode} {standard && sensitivity}</p>
+      <p>Placement · {placementIssue(contact.reading, contact.reading.left.observedAtMs ?? -1, contact.now) || "eligible pair"}</p>
       {sensors.map(sensor => {
-        const item = contact.reading[sensor], m = item.metrics;
+        const item = contact.reading[sensor], m = item.metrics, p = item.placement;
         return <p key={sensor}>
           <strong>{sensor}</strong> · raw {item.raw} · stable {item.stable} · {item.phase} · {item.reason} · {item.fresh ? "fresh" : "stale or unavailable"} · {m ? "assigned" : "unassigned"}
+          {item.candidates?.map(c => <span key={c.id}> · hand #{c.id} hull {(100 * c.area).toFixed(1)}% · centroid {c.inside ? "inside" : "outside"}</span>)}
+          {p && item.feature ? <> · hand #{p.id} {p.label} · bilateral {p.assigned ? "unique" : "invalid"}
+            {" "}· centroid {p.inside ? "inside" : "outside"} · hull {(item.feature.area * 100).toFixed(1)}% {item.feature.area >= Math.max(minimumArea, item.motion?.entry ?? minimumArea) ? "pass" : "fail"}
+            {" "}· reference {p.deviation === null ? "missing" : p.matched ? "matched" : "different hand"} · tilt {p.deviation === null ? "—" : p.deviation.toFixed(1) + "° " + (p.deviation <= tiltLimit ? "pass" : "fail")}
+            {" "}· finger curl {p.curls.map(n => n.toFixed()).join("/")}° · {p.extended}/4 extended · {openHand(p) ? "open" : "folded"}</> : " · no valid 3D assignment"}
           {item.separation !== null && <> · separation {item.separation.toFixed(2)}</>}
           {item.evidenceAtMs !== null && <> · evidence {Math.round(item.evidenceAtMs)} ms</>}
           {item.confirmedAtMs !== null && <> · confirmed {Math.round(item.confirmedAtMs)} ms</>}

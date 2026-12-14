@@ -10,7 +10,7 @@ export const virtualLimits = {
   noise: 0.025, speed: 0.6, path: 0.24, maxSamples: 16,
 };
 
-export type Feature = Point & { width: number; area: number; step: number; reacquired: boolean };
+export type Feature = Point & { angle?: number; width: number; area: number; step: number; reacquired: boolean };
 type Sample = Feature & { time: number };
 type Phase = "outside" | "approaching" | "settling" | "active" | "departing" | "unknown";
 type State = "active" | "released" | "unknown";

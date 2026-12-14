@@ -170,3 +170,44 @@
 @media (min-width: 60.001rem) {
   .expanded { grid-template-columns: minmax(0, 1fr) minmax(16rem, 18%); }
 }
+
+@media (min-width: 48.001rem) {
+  .camera:not(.calibrating) {
+    display: grid;
+    grid-template-rows: auto minmax(14rem, 1fr) minmax(4.25rem, auto) minmax(4.75rem, auto);
+    grid-template-columns: minmax(0, 1fr);
+    height: max(32rem, calc(100svh - 10rem));
+    padding-left: 8px;
+  }
+  .camera:not(.calibrating) .previewColumn { display: contents; }
+  .camera:not(.calibrating) .heading { margin-bottom: 6px; }
+  .camera:not(.calibrating) .frameSpace {
+    container-type: size;
+    display: grid;
+    place-items: center;
+    grid-template-columns: 100%;
+  }
+  .camera:not(.calibrating) .viewport {
+    width: min(100cqw, calc(100cqh * var(--video-aspect)));
+  }
+  .camera:not(.calibrating):has(details:not(.deviceControls)[open]) { height: auto; }
+  .camera:not(.calibrating):has(details:not(.deviceControls)[open]) .frameSpace { height: max(14rem, calc(100svh - 21rem)); }
+  .camera:not(.calibrating) .controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    min-height: 0;
+    padding-top: 8px;
+    font-size: 0.8125rem;
+  }
+  .camera:not(.calibrating) .actions { display: contents; }
+  .camera:not(.calibrating) .controls :is(button, label, select) { min-height: 34px; padding-block: 3px; font-size: inherit; }
+  .camera:not(.calibrating) .controls .device { min-width: 7rem; padding: 0; }
+  .camera:not(.calibrating) .settings { margin: 0; order: 1; font-size: inherit; }
+  .camera:not(.calibrating) .controls > div:not(.actions) { display: contents; }
+  .camera:not(.calibrating) .controls > div > div { display: contents; }
+  .camera:not(.calibrating) .controls :is(p, details) { order: 1; margin: 0; font-size: 0.8125rem; }
+  .camera:not(.calibrating) .controls details[open] { flex-basis: 100%; }
+  .camera:not(.calibrating) .controls summary { padding-block: 2px; }
+}

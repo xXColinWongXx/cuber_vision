@@ -24,9 +24,9 @@ test("loads an honest inactive workspace without camera access or external reque
   await page.goto("/");
   await expect(page).toHaveTitle("Cuber Vision | Solving workspace");
   await expect(page.getByRole("heading", { name: "Solving workspace", exact: true })).toBeVisible();
-  await expect(page.getByText("Timing is not available yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("idle · Enable camera and tracking", { exact: true })).toBeVisible();
   await expect(page.getByText("Camera is off.", { exact: true }).first()).toBeVisible();
-  await expect(page.getByText("Session history and statistics are not available yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
   await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
   await expect(page.getByRole("button", { name: "Enable tracking" })).toBeDisabled();

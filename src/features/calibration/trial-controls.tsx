@@ -1,9 +1,34 @@
 import { useState, useSyncExternalStore } from "react";
 import { labels, replayTrial, type createTrialRecorder } from "../vision/trial";
 import type { Tuning } from "../vision/virtual-sensor";
+import type { EventSettings } from "../timer/palm-events";
+import { camera, initialTimer, type Pair } from "../timer/engine";
 import { sensors } from "./geometry";
 
-export function TrialControls({ trial, settings, available }: {
+function replayTiming(rows: ReturnType<typeof replayTrial>, cameraHold: number, tuning: EventSettings) {
+  let timer = initialTimer();
+  const events: string[] = [];
+  const pair: Partial<Pair> = {};
+  for (const { time, age, placement, sensor, decision, fresh, aspect, feature } of rows) {
+    pair[sensor] = {
+      raw: decision?.raw ?? "unknown", stable: decision?.stable ?? "unknown", phase: decision?.phase,
+      fresh, placement, motion: decision?.motion, feature: feature ?? undefined, observedAtMs: time, evidenceAtMs: decision?.evidenceAtMs ?? null, confirmedAtMs: decision?.confirmedAtMs ?? null,
+    };
+    if (sensor !== "right" || pair.left?.observedAtMs !== time) continue;
+    const next = camera(timer, { left: pair.left, right: pair.right! }, "standard", time, time + age, cameraHold, aspect, tuning);
+    if (next.phase !== timer.phase) {
+      const event = next.phase === "running" ? next.start : next.phase === "stopped" ? next.stop : null;
+      events.push(Math.round(event?.evidence ?? time) + " ms " + next.phase + (event ? " (confirmed " + Math.round(event.confirmed) + " ms)" : next.reason ? " (" + next.reason + ")" : ""));
+    }
+    timer = next;
+  }
+  if (!rows.some(row => row.placement)) return " · Timer replay needs a trial with posture data";
+  return " · Timer replay · " + (events.slice(0, 12).join(", ") || "idle");
+}
+
+export function TrialControls({ trial, settings, available, cameraHold, timing }: {
+  timing: EventSettings;
+  cameraHold: number;
   trial: ReturnType<typeof createTrialRecorder>; settings: Tuning; available: boolean;
 }) {
   const status = useSyncExternalStore(trial.subscribe, trial.snapshot, trial.snapshot);
@@ -25,7 +50,7 @@ export function TrialControls({ trial, settings, available }: {
         const changes = side.filter((row, i) => row.stable !== side[i - 1]?.stable);
         return sensor + " · " + side.filter(row => row.original !== row.stable).length + " changed samples · " +
           changes.slice(0, 12).map(row => Math.round(row.time) + " ms " + row.stable).join(", ") + (changes.length > 12 ? " …" : "");
-      }).join(" / "));
+      }).join(" / ") + replayTiming(rows, cameraHold, timing));
     } catch { setReport("Invalid or unsupported trial."); }
   }
   return <>

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { syntheticCamera } from "./support/synthetic-camera";
 import { calibrationObservation, contactProfile } from "./support/calibration-observations";
 
-async function tracking(page: Page, reach = 0.1) {
+async function tracking(page: Page, reach = 0.1, immediate = false) {
   const hands = calibrationObservation(1, 100).hands;
   await page.route("**/vision/hand-tracking.worker.js", (route) => route.fulfill({ contentType: "text/javascript", body: `
     let movementStart;
@@ -12,9 +12,9 @@ async function tracking(page: Page, reach = 0.1) {
         data.bitmap.close();
         const hands = ${JSON.stringify(hands)};
         if (data.releaseFrame) movementStart ??= data.timestampMs;
-        const shift = data.releaseFrame ? Math.min(${reach}, (data.timestampMs - movementStart) * 0.00025) : 0;
+        const shift = data.releaseFrame ? ${immediate} ? ${reach} : Math.min(${reach}, (data.timestampMs - movementStart) * 0.00025) : 0;
         for (const hand of hands) for (const point of hand.landmarks) point.y -= shift;
-        self.postMessage({type:"result",id:data.id,inferenceDurationMs:4,result:{landmarks:hands.map(h=>h.landmarks),worldLandmarks:[],handedness:[],handednesses:[]}});
+        self.postMessage({type:"result",id:data.id,inferenceDurationMs:4,result:{landmarks:hands.map(h=>h.landmarks),worldLandmarks:hands.map(h=>h.worldLandmarks),handedness:hands.map(h=>h.handedness),handednesses:[]}});
       }
     };` }));
   await page.addInitScript(() => {
@@ -330,4 +330,177 @@ test("local trials, area overlay and independent tuning use the same worker", as
   await page.getByLabel("Replay local JSON").setInputFiles(await file.path());
   await expect(page.getByText(/resting · left · 0 changed samples/)).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
+});
+
+test("camera starts on a real detector release sequence and stops once on fresh return", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.15, true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("armed");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(status).toContainText("running");
+  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "released");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(status).toContainText("stopped");
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "active");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "released");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(status).toContainText("armed");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(status).toContainText("running");
+  await page.getByRole("button", { name: "Stop tracking" }).click();
+  await expect(status).toContainText("interrupted");
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+});
+
+for (const change of ["detector", "visibility", "camera"]) test("running solve is interrupted on " + change + " change", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.15);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("armed");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(status).toContainText("running");
+  if (change === "detector") await page.getByLabel("Detection mode").selectOption("precision");
+  if (change === "camera") await page.getByLabel("Camera device").selectOption("camera-b");
+  if (change === "visibility") await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(status).toContainText("interrupted");
+  await expect(page.getByText("0 solves")).toBeVisible();
+  await page.getByText("Reset timer").click();
+  await expect(status).toContainText("idle");
+});
+
+test("live split preserves inference, overlay mapping and camera priming", async ({ page }) => {
+  await syntheticCamera(page, { width: 1280, height: 720 });
+  await tracking(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("priming");
+  await expect.poll(() => page.getByRole("progressbar", { name: "Priming progress" }).evaluate(el => (el as HTMLProgressElement).value)).toBeGreaterThan(0);
+  await expect(status).toContainText("armed");
+  const divider = page.getByRole("separator", { name: "Timer and camera split" });
+  const bounds = (await divider.boundingBox())!;
+  await page.mouse.move(bounds.x + 10, bounds.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 130, bounds.y + 40, { steps: 6 });
+  await page.mouse.up();
+  expect(Number(await divider.getAttribute("aria-valuenow"))).toBeGreaterThan(35);
+  await expect(status).toContainText("armed");
+  await divider.dblclick();
+  for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    const video = (await page.locator("video").boundingBox())!;
+    const region = (await page.locator('[data-sensor="left"]').boundingBox())!;
+    expect(video.width / video.height).toBeCloseTo(16 / 9, 2);
+    expect(Math.abs(region.x - video.x - video.width * 0.08)).toBeLessThan(2);
+    expect(Math.abs(region.y - video.y - video.height * 0.55)).toBeLessThan(2);
+    await expect.poll(() => page.locator("canvas").evaluate(c => Math.abs((c as HTMLCanvasElement).width - c.getBoundingClientRect().width * devicePixelRatio))).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: `.local/validation/timer-workspace/${width}.png`, fullPage: true });
+    if (width > 768) expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(height);
+  }
+  expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
+  expect(await page.evaluate(() => Reflect.get(window, "cameraTest").calls.length)).toBe(1);
+});
+
+test("changing camera duration while priming restarts only the hold", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page);
+  await page.goto("/");
+  await page.getByText(/Priming duration ·/).click();
+  const duration = page.getByLabel("Camera priming duration");
+  await duration.selectOption("3000");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const progress = page.getByRole("progressbar", { name: "Priming progress" });
+  const value = () => progress.evaluate(el => (el as HTMLProgressElement).value);
+  await expect.poll(value).toBeGreaterThan(0.2);
+  await duration.selectOption("1500");
+  expect(await value()).toBeLessThan(0.2);
+  await expect(page.getByRole("status", { name: "Timer status" })).toContainText("armed");
+  await expect(duration).toBeDisabled();
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(page.getByRole("status", { name: "Timer status" })).toContainText("running");
+  await expect(duration).toBeDisabled();
+  expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
+  expect(await page.evaluate(() => Reflect.get(window, "cameraTest").calls.length)).toBe(1);
+});
+
+test("small in-region movement drives timing independently of placement settings", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.012, true);
+  await page.goto("/");
+  const settings = page.getByText("Timing sensitivity", { exact: true });
+  await settings.click();
+  const movement = page.getByLabel("Start movement");
+  const area = page.getByLabel("Stop palm area");
+  await movement.selectOption("0.08");
+  await area.selectOption("0.95");
+  await page.reload();
+  await settings.click();
+  await expect(movement).toHaveValue("0.08");
+  await expect(area).toHaveValue("0.95");
+  await page.getByText("Reset timing sensitivity").click();
+  await expect(movement).toHaveValue("0.11");
+  await expect(area).toHaveValue("0.9");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("armed");
+  await expect(movement).toBeDisabled();
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(status).toContainText("running");
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "releaseFrames"))).toBeGreaterThan(6);
+  await expect(status).toContainText("running");
+  await expect(area).toBeDisabled();
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(status).toContainText("stopped");
+  await page.getByText("Timer diagnostics", { exact: true }).click();
+  await expect(page.getByText(/Arrival candidate \d/)).toBeVisible();
+  await area.selectOption("0.93");
+  expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
+});
+
+test("flat reference survives reload and preview reflections, but camera replacement requires recapture", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page);
+  const status = page.getByRole("status", { name: "Timer status" });
+  const enable = async () => {
+    await page.getByRole("button", { name: "Enable camera" }).click();
+    await page.getByRole("button", { name: "Enable tracking" }).click();
+  };
+  await page.goto("/");
+  await enable();
+  await expect(status).toContainText("Capture flat hands");
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  await expect(status).toContainText("armed");
+  for (const label of ["Mirror preview", "Flip vertically"]) {
+    await page.getByLabel(label).click();
+    await expect(status).toContainText("armed");
+  }
+  await page.reload();
+  await enable();
+  await expect(status).toContainText("armed");
+  await page.getByLabel("Camera device").selectOption("camera-b");
+  await expect(status).toContainText("interrupted");
+  await page.getByText("Reset timer").click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await expect(page.getByText("Camera changed. Recapture flat hands.")).toBeVisible();
+  await expect(status).toContainText("idle");
 });

@@ -1,7 +1,16 @@
+import type { Placement, Reference } from "../../src/features/vision/placement";
 import type { HandObservation } from "../../src/features/vision/hand-observation";
 import { initialRegions, palmGeometry } from "../../src/features/calibration/geometry";
 import type { CalibrationProfile } from "../../src/features/calibration/profile";
 import { summarize } from "../../src/features/calibration/sampling";
+
+export const flatReference: Reference = {
+  left: { label: "Left", normal: [0, 0, -1] }, right: { label: "Right", normal: [0, 0, 1] },
+};
+
+export function placement(id: number): Placement {
+  return { id, label: id ? "Right" : "Left", assigned: true, inside: true, matched: true, deviation: 0, extended: 4, curls: [0, 0, 0, 0] };
+}
 
 export function calibrationObservation(sequence: number, time: number, shift = 0): HandObservation {
   return {
@@ -10,7 +19,12 @@ export function calibrationObservation(sequence: number, time: number, shift = 0
       const landmarks = Array.from({ length: 21 }, (_, i) => ({ x: x + (i % 4 - 1.5) * 0.02, y: 0.68 - Math.floor(i / 4) * 0.01 - shift, z: 0, visibility: 0 }));
       landmarks[0] = { x, y: 0.8 - shift, z: 0, visibility: 0 };
       for (const [i, offset] of [[5, -0.04], [9, -0.012], [13, 0.014], [17, 0.04]]) landmarks[i] = { x: x + offset, y: 0.69 - shift, z: 0, visibility: 0 };
-      return { detectionIndex, landmarks, worldLandmarks: [], handedness: [] };
+      const worldLandmarks = landmarks.map(v => ({ ...v, x: (v.x - x) * (detectionIndex ? -1 : 1), y: v.y - 0.8 }));
+      for (const k of [5, 9, 13, 17]) {
+        for (let j = 1; j <= 3; j++) worldLandmarks[k + j] = { ...worldLandmarks[k], y: -0.11 - j * 0.023 };
+      }
+      const categoryName = detectionIndex ? "Right" : "Left";
+      return { detectionIndex, landmarks, worldLandmarks, handedness: [{ categoryName, score: 0.98, displayName: categoryName, index: detectionIndex }] };
     }),
   };
 }
