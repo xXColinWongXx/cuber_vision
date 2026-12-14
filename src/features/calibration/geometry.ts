@@ -13,7 +13,8 @@ export function validRegions(regions: Regions): boolean {
     return r && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.x >= 0 && r.y >= 0 && r.width >= 0.12 && r.height >= 0.12 && r.x + r.width <= 1.000001 && r.y + r.height <= 1.000001;
   })) return false;
   const a = regions.left, b = regions.right;
-  return a.x + a.width + 0.02 <= b.x || b.x + b.width + 0.02 <= a.x || a.y + a.height + 0.02 <= b.y || b.y + b.height + 0.02 <= a.y;
+  const gap = 0.02 - Number.EPSILON;
+  return a.x + a.width + gap <= b.x || b.x + b.width + gap <= a.x || a.y + a.height + gap <= b.y || b.y + b.height + gap <= a.y;
 }
 
 export { sourcePoint } from "../camera/preview-transform";
