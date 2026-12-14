@@ -17,7 +17,7 @@ export function loadSettings(): SensorSettings {
     if (!raw || raw.length > 4096) return defaults;
     const { mode, sensitivity, setup, placement, tolerance } = JSON.parse(raw);
     if (!["standard", "precision"].includes(mode) || typeof sensitivity !== "string" || !Object.hasOwn(presets, sensitivity)) return defaults;
-    const tuning = { sensitivity: sensitivity as Sensitivity, placement: [0.85, 0.9, 0.95].includes(placement) ? placement : undefined, tolerance: [0.08, 0.1, 0.12].includes(tolerance) ? tolerance : undefined };
+    const tuning = { sensitivity: sensitivity as Sensitivity, placement: [0.9, 0.93, 0.95].includes(placement) ? placement : undefined, tolerance: [0.08, 0.1, 0.12].includes(tolerance) ? tolerance : undefined };
     if (!setup) return { mode, ...tuning, setup: null };
     const { camera, regions } = setup;
     if (!validRegions(regions) || !Number.isInteger(camera.width) || !Number.isInteger(camera.height) || camera.width <= 0 || camera.height <= 0 ||
