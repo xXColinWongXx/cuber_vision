@@ -1,8 +1,10 @@
 "use client";
 
+import { inProgress } from "../timer/engine";
+import type { TimerSession } from "../timer/session";
 import { useContact } from "../vision/use-contact";
 import type { HandObservation } from "../vision/hand-observation";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { initialRegions } from "../calibration/geometry";
 import { cameraChanged } from "../calibration/profile";
 import { useCalibration } from "../calibration/use-calibration";
@@ -16,7 +18,7 @@ import { useCameraOrientation } from "./use-mirror-preference";
 import { useCamera } from "./use-camera";
 import styles from "./camera-preview.module.css";
 
-export function CameraPreview() {
+export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; cameraHold: number }) {
   const { state, start, stop, failPreview } = useCamera();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [readyStream, setReadyStream] = useState<MediaStream | null>(null);
@@ -29,6 +31,7 @@ export function CameraPreview() {
   const calibration = useCalibration(stream, sourceWidth, sourceHeight, state.settings?.deviceId ?? "", state.settings?.facingMode ?? "");
   const [polygon, setPolygon] = useState(false);
   const calibrating = calibration.state.stage !== "idle";
+  useLayoutEffect(() => { timer.editing(calibrating); }, [timer, calibrating]);
   const { mode, sensitivity, placement, tolerance, setup } = calibration.state.settings;
   const standard = mode === "standard";
   const saved = calibration.state.saved;
@@ -39,7 +42,7 @@ export function CameraPreview() {
   const regions = standard && !calibrating ? base?.regions ?? initialRegions : calibration.state.regions;
   const virtual = useMemo(() => ({ regions, sensitivity, placement, tolerance, camera: { width: sourceWidth, height: sourceHeight } }), [regions, sensitivity, placement, tolerance, sourceWidth, sourceHeight]);
   const precision = calibrating || calibration.state.mismatch ? null : saved;
-  const { snapshot, trial, observe: observeContact } = useContact(standard ? virtual : precision, stream);
+  const { snapshot, trial, captureFlat, observe: observeContact } = useContact(standard ? virtual : precision, stream, timer);
   const observeCalibration = calibration.observe;
   const observe = useCallback((frame: HandObservation | null) => {
     observeCalibration(frame);
@@ -116,13 +119,14 @@ export function CameraPreview() {
   const showDevices = state.devices.length > 1 || (!active && missingSelection);
 
   return (
-    <section ref={cameraRef} className={`${styles.camera} ${calibrating ? styles.calibrating : ""} ${expanded && calibrating ? styles.expanded : ""}`} data-calibrating={calibrating} aria-labelledby="camera-heading" role={expanded && calibrating ? "dialog" : undefined} aria-modal={expanded && calibrating ? true : undefined}>
+    <section id="camera-panel" ref={cameraRef} className={`${styles.camera} ${calibrating ? styles.calibrating : ""} ${expanded && calibrating ? styles.expanded : ""}`} data-calibrating={calibrating} aria-labelledby="camera-heading" role={expanded && calibrating ? "dialog" : undefined} aria-modal={expanded && calibrating ? true : undefined}>
       <div className={styles.heading}>
         <h2 id="camera-heading">Camera workspace</h2>
         <span>{active ? "Active" : requesting ? "Requesting access" : "Off"}</span>
         {calibrating && <button type="button" data-expand onClick={() => setExpanded(!expanded)}>{expanded ? "Exit expanded view" : "Expand camera"}</button>}
       </div>
       <div className={styles.previewColumn}>
+      <div className={styles.frameSpace}>
       <div className={styles.viewport} style={{ "--video-aspect": aspectRatio } as CSSProperties}>
         <video
           ref={videoRef}
@@ -140,6 +144,7 @@ export function CameraPreview() {
         {ready && (standard || calibrating || saved) && <SensorOverlay polygon={polygon && standard} reading={calibrating && !standard ? undefined : snapshot?.reading ?? null} regions={regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
         <CapturePrompt state={calibration.state} />
         {!ready && <p className={styles.message} aria-hidden="true">{message}</p>}
+      </div>
       </div>
       <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
       <details className={styles.deviceControls} open={!calibrating}><summary>Camera & tracking controls</summary>
@@ -183,7 +188,7 @@ export function CameraPreview() {
         />
       </div></details>
       </div>
-      <div className={styles.calibrationPanel}><CalibrationControls polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={() => calibration.controller.startStandard(regions)} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
+      <div className={styles.calibrationPanel}><CalibrationControls captureFlat={captureFlat} locked={inProgress(timer.snapshot().timer)} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={() => calibration.controller.startStandard(regions)} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
     </section>
   );
 }
