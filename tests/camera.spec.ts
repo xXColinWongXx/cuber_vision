@@ -167,3 +167,15 @@ for (const [width, height] of [[1280, 720], [640, 480], [480, 640]]) {
     await page.getByRole("button", { name: "Turn camera off" }).click();
   });
 }
+
+test("requesting more resolution is opt-in and negotiated values remain independent", async ({ page }) => {
+  await syntheticCamera(page);
+  await page.goto("/");
+  await page.getByLabel("Camera request").selectOption("1080p · 30 fps");
+  expect((await mockState(page)).calls).toHaveLength(0);
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await expect(page.getByText("Negotiated: 640 × 480 · 15 fps")).toBeVisible();
+  expect((await mockState(page)).calls).toEqual([{ audio: false, video: {
+    width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 },
+  } }]);
+});
