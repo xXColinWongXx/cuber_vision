@@ -96,6 +96,15 @@
   margin-top: var(--space-3);
 }
 
+.camera .controls .settings select.request {
+  min-height: 0;
+  padding: 0;
+  color: var(--accent);
+  background: var(--background);
+  font: inherit;
+  cursor: pointer;
+}
+
 .mirror {
   display: flex;
   align-items: center;
