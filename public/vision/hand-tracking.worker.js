@@ -32,7 +32,8 @@ self.onmessage = async ({ data }) => {
       if (!model || closed) throw new Error("Tracking is not ready");
       const started = performance.now();
       const result = model.detectForVideo(data.bitmap, data.timestampMs);
-      self.postMessage({ type: "result", id: data.id, result, inferenceDurationMs: performance.now() - started });
+      const finished = performance.now();
+      self.postMessage({ type: "result", id: data.id, result, inferenceDurationMs: finished - started, started, finished, origin: performance.timeOrigin });
     } catch {
       self.postMessage({ type: "error", message: "Hand tracking failed. Stop and retry tracking." });
     } finally {
