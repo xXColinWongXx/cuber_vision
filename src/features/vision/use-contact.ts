@@ -22,7 +22,7 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
     if (!profile || !stream) return;
     const start = performance.now();
     const classifier = createContactClassifier(profile);
-    const { deviceId = "", facingMode = "" } = stream.getVideoTracks()[0]?.getSettings() ?? {};
+    const { deviceId = "", facingMode = "", frameRate } = stream.getVideoTracks()[0]?.getSettings() ?? {};
     const flat = createFlatReference({ width: profile.camera.width, height: profile.camera.height, deviceId, facingMode });
     let capturing = false;
     capture.current = () => {
@@ -61,7 +61,7 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
       if (!frame || document.hidden) return clear("Tracking stopped or unavailable");
       const now = performance.now();
       if (frame.frame.observedAtMs < Math.max(start, trialStart)) return;
-      if (trial.tick(frame.frame.observedAtMs)) { timer.trialStarted(); classifier.reset(); }
+      if (trial.tick(frame.frame.observedAtMs, timer)) { timer.trialStarted(); classifier.reset(); }
       track(classifier.observe(frame, now, flat.read()));
       if (capturing) {
         if (flat.add(last, frame.frame.observedAtMs)) {
@@ -72,13 +72,13 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
       }
       if (frame.frame.discontinuity) timer.cameraLost("Camera timeline changed");
       else timer.observe(last, frame.frame.observedAtMs, now, frame.frame.height / frame.frame.width, frame.completedAtMs);
-      if ("sensitivity" in profile) trial.append(last, profile, frame.frame.observedAtMs, now, timer);
+      if ("sensitivity" in profile) trial.append(last, profile, frame.frame.observedAtMs, now, timer, frame, frameRate, Boolean(flat.read()));
     };
     function hide() { if (document.hidden) clear("Page hidden"); }
     document.addEventListener("visibilitychange", hide);
     const interval = setInterval(() => {
       const now = performance.now();
-      if (trial.tick(now)) {
+      if (trial.tick(now, timer)) {
         timer.trialStarted();
         trialStart = now;
         classifier.reset();

@@ -77,7 +77,7 @@ function valid(item: Reading, time: number) {
     onset >= 0 && onset <= confirmation && confirmation <= time;
 }
 
-export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, now: number, hold = defaultHolds.camera, aspect = 1, settings = defaultEvents): Timer {
+export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, now: number, hold = defaultHolds.camera, aspect = 1, settings = defaultEvents, evaluated?: (issue: string) => void): Timer {
   if (timer.method !== "camera" || timer.phase === "interrupted") return timer;
   if (timer.detection && timer.detection !== mode && inProgress(timer)) return interrupt(timer, "Detection mode changed");
   const fresh = Number.isFinite(time) && now >= time && now - time <= maxAge;
@@ -85,6 +85,7 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
   const active = (key: Sensor) => known(key) && pair[key].stable === (mode === "standard" ? "active" : "contact");
   const released = (key: Sensor) => known(key) && pair[key].stable === "released";
   const issue = placementIssue(pair, time, now, timer.phase === "running" ? settings.stop : undefined);
+  evaluated?.(issue);
   const both = !issue && sensors.every(active);
   const readiness = issue || pair.left.stable + " / " + pair.right.stable;
   const current = timer.readiness === readiness && timer.detection === mode ? timer : { ...timer, readiness, detection: mode };
