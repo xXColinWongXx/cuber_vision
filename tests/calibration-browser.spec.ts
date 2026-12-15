@@ -504,3 +504,33 @@ test("flat reference survives reload and preview reflections, but camera replace
   await expect(page.getByText("Camera changed. Recapture flat hands.")).toBeVisible();
   await expect(status).toContainText("idle");
 });
+
+test("synthetic diagnostic run reports measured timing without automatically labeling hardware", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.15, true);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  await expect(page.getByText("Recapture flat hands", { exact: true })).toBeVisible();
+  await page.getByText("Record or replay a trial").click();
+  await page.getByLabel("Trial label").selectOption("normal solve");
+  await page.getByText("Start trial", { exact: true }).click();
+  await expect(page.getByText(/Recording · local/)).toBeVisible();
+  const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("armed");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(status).toContainText("running");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(status).toContainText("stopped");
+  await page.getByText("Stop trial", { exact: true }).click();
+  await page.getByText("Recorded performance and timeline").click();
+  await expect(page.getByText(/Recorded · .*armed.*running.*stopped/)).toBeVisible();
+  await expect(page.getByText(/FPS negotiated .*15\.0/)).toBeVisible();
+  await page.getByText("Replay with current settings").click();
+  await expect(page.getByText(/Timer replay · .*stopped/)).toBeVisible();
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await page.getByText("Hardware benchmark · 0 labeled trials").click();
+  await page.getByText("Clear benchmark and trial").click();
+  await expect(page.getByText("Start trial", { exact: true })).toBeVisible();
+});

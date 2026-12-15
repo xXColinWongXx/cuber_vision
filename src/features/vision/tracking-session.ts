@@ -30,7 +30,7 @@ export function createTrackingSession(
   let lastSequence = 0;
   let lastMediaTime: number | null = null;
   let lastTimestamp = -1;
-  let lastSubmitted = -Infinity;
+  let due = -Infinity;
   let lastPresented: number | null = null;
   let skipped = 0;
   let presentationGaps: number | null = null;
@@ -70,7 +70,7 @@ export function createTrackingSession(
 
   return {
     stop,
-    process(video: HTMLVideoElement, frame: VideoFrameObservation) {
+    process(video: HTMLVideoElement, frame: VideoFrameObservation): "loading" | "busy" | "limit" | "submitted" | undefined {
       if (stopped || frame.sequence <= lastSequence || frame.mediaTimeSeconds === lastMediaTime) return;
       if (!Number.isFinite(frame.observedAtMs) || !Number.isFinite(frame.mediaTimeSeconds)) return;
       lastSequence = frame.sequence;
@@ -85,9 +85,12 @@ export function createTrackingSession(
         lastPresented = frame.presentedFrames;
       }
       trim(time);
-      if (!detector || busy || time - lastSubmitted < 1000 / 30) { skipped += 1; return; }
+      if (!detector || busy || time + 1 < due) {
+        skipped += 1;
+        return !detector ? "loading" : busy ? "busy" : "limit";
+      }
       busy = true;
-      lastSubmitted = time;
+      due = Math.max(due, time - 2) + 1000 / 30;
       lastTimestamp = Math.max(frame.observedAtMs, lastTimestamp + 0.001);
       const timestamp = lastTimestamp;
       void detector.detect(video, timestamp).then((result) => {
@@ -106,6 +109,7 @@ export function createTrackingSession(
         stop();
         onState({ status: "error", message: "Hand tracking failed. Please retry tracking." });
       }).finally(() => { busy = false; });
+      return "submitted";
     },
     diagnostics(): TrackingDiagnostics {
       const time = now();

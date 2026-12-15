@@ -15,11 +15,13 @@ import { useHandTracking } from "../vision/use-hand-tracking";
 import { TrackingControls } from "../vision/tracking-controls";
 import { observeVideoFrames } from "./observe-video-frames";
 import { useCameraOrientation } from "./use-mirror-preference";
+import { requests, type RequestMode } from "./camera-controller";
 import { useCamera } from "./use-camera";
 import styles from "./camera-preview.module.css";
 
 export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; cameraHold: number }) {
   const { state, start, stop, failPreview } = useCamera();
+  const [request, setRequest] = useState<RequestMode>("720p · 60 fps");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [readyStream, setReadyStream] = useState<MediaStream | null>(null);
   const stream = state.stream;
@@ -84,7 +86,8 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
     let receivedFrame = false;
     video.srcObject = stream;
     const stopFrames = observeVideoFrames(video, (frame) => {
-      processTrackingFrame(frame);
+      const disposition = processTrackingFrame(frame);
+      if (disposition) trial.deliver(frame, disposition, request);
       if (!receivedFrame) {
         receivedFrame = true;
         setReadyStream(stream);
@@ -99,7 +102,7 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
       video.pause();
       video.srcObject = null;
     };
-  }, [stream, failPreview, processTrackingFrame]);
+  }, [stream, failPreview, processTrackingFrame, trial, request]);
 
   const active = state.status === "active";
   const requesting = state.status === "requesting";
@@ -153,7 +156,7 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
           {active || requesting ? (
             <button type="button" onClick={stop}>{requesting ? "Cancel request" : "Turn camera off"}</button>
           ) : (
-            <button type="button" onClick={() => start()}>
+            <button type="button" onClick={() => start(undefined, request)}>
               {state.status === "inactive" ? "Enable camera" : "Retry camera"}
             </button>
           )}
@@ -165,7 +168,7 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
           {showDevices && (
             <label className={styles.device}>
               <span className="sr-only">Camera device</span>
-              <select value={state.selectedDeviceId} onChange={(event) => start(event.target.value)}>
+              <select value={state.selectedDeviceId} onChange={(event) => start(event.target.value, request)}>
                 <option value="">Default camera</option>
                 {missingSelection && <option value={state.selectedDeviceId}>Selected camera unavailable</option>}
                 {state.devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
@@ -174,7 +177,11 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
           )}
         </div>
         <p className={styles.settings}>
-          {active ? (settingsText ? `Negotiated: ${settingsText}` : "Camera settings not reported.") : "Live preview stays on this device."}
+          {active ? (settingsText ? `Negotiated: ${settingsText}` : "Camera settings not reported.") : <>Live preview stays on this device.{" "}
+            <select aria-label="Camera request" className={styles.request} disabled={requesting} value={request} onChange={event => setRequest(event.target.value as RequestMode)}>
+              {Object.keys(requests).map(mode => <option key={mode} value={mode}>Request {mode}</option>)}
+            </select>
+          </>}
         </p>
         <TrackingControls
           available={ready}

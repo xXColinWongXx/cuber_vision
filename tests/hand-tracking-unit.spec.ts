@@ -130,3 +130,19 @@ test("maps native, portrait and letterboxed source coordinates without changing 
   expect(new Set(handConnections.flat()).size).toBe(21);
   expect(handConnections).toContainEqual([0, 17]);
 });
+
+test("rounded 30 Hz and 60 Hz callbacks sustain the submission target with an idle worker", async () => {
+  for (const fps of [30, 60]) {
+    let time = 0;
+    const session = createTrackingSession(async () => ({ detect: async () => result(), close() {} }), () => {}, () => {}, () => time);
+    await flush();
+    let submitted = 0;
+    for (let i = 0; i < fps * 3; i++) {
+      time = Math.round(1000 * i / fps);
+      if (session.process(video, frame(i + 1, time)) === "submitted") submitted++;
+      await flush();
+    }
+    expect(submitted).toBe(90);
+    session.stop();
+  }
+});

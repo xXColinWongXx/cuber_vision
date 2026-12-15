@@ -56,7 +56,7 @@ export function useHandTracking(video: RefObject<HTMLVideoElement | null>, strea
   }, [enabled, request, render, onObservation]);
 
   const processFrame = useCallback((frame: VideoFrameObservation) => {
-    if (video.current) session.current?.process(video.current, frame);
+    if (video.current) return session.current?.process(video.current, frame);
   }, [video]);
 
   return {

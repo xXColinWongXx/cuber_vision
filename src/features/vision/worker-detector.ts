@@ -63,7 +63,11 @@ export function createWorkerDetector(signal: AbortSignal): Promise<HandDetector>
         clearTimeout(timeout);
         const request = pending;
         pending = null;
-        request.resolve({ result: data.result, inferenceDurationMs: data.inferenceDurationMs });
+        const offset = data.origin - performance.timeOrigin;
+        const started = offset + data.started, finished = offset + data.finished;
+        const valid = Number.isFinite(started) && started >= 0 && finished >= started && finished <= performance.now();
+        request.resolve({ result: data.result, inferenceDurationMs: data.inferenceDurationMs,
+          inferenceStartMs: valid ? started : undefined, inferenceEndMs: valid ? finished : undefined });
       } else if (data.type === "error") fail(data.message);
     };
     signal.addEventListener("abort", close, { once: true });

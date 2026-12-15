@@ -5,6 +5,7 @@ export type VideoFrameObservation = {
   mediaTimeSeconds: number;
   width: number;
   height: number;
+  captureTimeMs?: number;
   presentedFrames?: number;
   presentationTimeMs?: number;
   expectedDisplayTimeMs?: number;
@@ -25,6 +26,7 @@ export function observeVideoFrames(
     if (stopped || video.readyState < 2 || video.paused || video.ended || !Number.isFinite(mediaTime) || mediaTime === previousTime) return;
     const discontinuity = previousTime >= 0 && mediaTime < previousTime;
     previousTime = mediaTime;
+    const capture = (metadata as { captureTime?: number } | undefined)?.captureTime;
     onFrame({
       source: native ? "video-frame" : "playback-time",
       sequence: ++sequence,
@@ -32,6 +34,7 @@ export function observeVideoFrames(
       mediaTimeSeconds: mediaTime,
       width: metadata?.width ?? video.videoWidth,
       height: metadata?.height ?? video.videoHeight,
+      captureTimeMs: capture !== undefined && capture > 0 && capture <= now ? capture : undefined,
       presentedFrames: metadata?.presentedFrames,
       presentationTimeMs: metadata?.presentationTime,
       expectedDisplayTimeMs: metadata?.expectedDisplayTime,

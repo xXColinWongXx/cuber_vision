@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createCameraController, initialCameraState } from "./camera-controller";
+import { createCameraController, initialCameraState, type RequestMode } from "./camera-controller";
 
 export function useCamera() {
   const [state, setState] = useState(initialCameraState);
@@ -24,7 +24,7 @@ export function useCamera() {
     };
   }, []);
 
-  const start = useCallback((deviceId?: string) => controller.current?.start(deviceId), []);
+  const start = useCallback((deviceId?: string, mode?: RequestMode) => controller.current?.start(deviceId, mode), []);
   const stop = useCallback(() => controller.current?.stop(), []);
   const failPreview = useCallback((stream: MediaStream) => controller.current?.failPreview(stream), []);
 

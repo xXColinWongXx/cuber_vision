@@ -1,7 +1,8 @@
 import type { Category, HandLandmarkerResult, Landmark, NormalizedLandmark } from "@mediapipe/tasks-vision";
 import type { VideoFrameObservation } from "../camera/observe-video-frames";
 
-export type HandObservation = {
+type WorkerTimes = { inferenceStartMs?: number; inferenceEndMs?: number };
+export type HandObservation = WorkerTimes & {
   sessionId: number;
   frame: VideoFrameObservation;
   inferenceTimestampMs: number;
@@ -16,7 +17,7 @@ export type HandObservation = {
   }[];
 };
 
-export type InferenceResult = { result: HandLandmarkerResult; inferenceDurationMs: number };
+export type InferenceResult = WorkerTimes & { result: HandLandmarkerResult; inferenceDurationMs: number };
 export type HandDetector = {
   detect: (video: HTMLVideoElement, timestampMs: number) => Promise<InferenceResult>;
   close: () => void;
@@ -26,6 +27,7 @@ export const trackingThresholds = { detection: 0.5, presence: 0.5, tracking: 0.5
 
 export function makeObservation(sessionId: number, frame: VideoFrameObservation, timestamp: number, completed: number, inference: InferenceResult): HandObservation {
   return {
+    inferenceStartMs: inference.inferenceStartMs, inferenceEndMs: inference.inferenceEndMs,
     sessionId,
     frame,
     inferenceTimestampMs: timestamp,

@@ -1,3 +1,10 @@
+export const requests = {
+  "720p · 60 fps": { width: 1280, height: 720, frameRate: 60 },
+  "720p · 30 fps": { width: 1280, height: 720, frameRate: 30 },
+  "1080p · 30 fps": { width: 1920, height: 1080, frameRate: 30 },
+};
+export type RequestMode = keyof typeof requests;
+
 export type CameraState = {
   status: "inactive" | "requesting" | "active" | "permission-denied" | "unavailable" | "error";
   message: string;
@@ -53,7 +60,7 @@ export function createCameraController(
   let enumeration = 0;
   let disposed = false;
   let acquiring = false;
-  let pending: { generation: number; deviceId: string } | null = null;
+  let pending: { generation: number; deviceId: string; mode: RequestMode } | null = null;
   let detachTrackListeners = () => {};
 
   function publish(update: Partial<CameraState>) {
@@ -148,9 +155,9 @@ export function createCameraController(
           try {
             stream = await mediaDevices.getUserMedia({ audio: false, video: {
               ...device,
-              width: { ideal: 1280 },
-              height: { ideal: 720 },
-              frameRate: { ideal: 60 },
+              width: { ideal: requests[request.mode].width },
+              height: { ideal: requests[request.mode].height },
+              frameRate: { ideal: requests[request.mode].frameRate },
             } });
           } catch (error) {
             if (!(error instanceof Error) || error.name !== "OverconstrainedError" || disposed || request.generation !== generation) throw error;
@@ -174,7 +181,7 @@ export function createCameraController(
     }
   }
 
-  function start(deviceId = state.selectedDeviceId) {
+  function start(deviceId = state.selectedDeviceId, mode: RequestMode = "720p · 60 fps") {
     if (disposed || ((state.status === "requesting" || state.status === "active") && deviceId === state.selectedDeviceId)) return;
     stop();
     if (!secureContext || !mediaDevices?.getUserMedia) {
@@ -183,7 +190,7 @@ export function createCameraController(
         : "Camera access is not supported in this browser." });
       return;
     }
-    pending = { generation, deviceId };
+    pending = { generation, deviceId, mode };
     publish({ status: "requesting", message: "Requesting camera access…", selectedDeviceId: deviceId });
     void acquire();
   }

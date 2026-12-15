@@ -1,3 +1,6 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { measurements } from "../src/features/vision/benchmark";
+import { parseTrial } from "../src/features/vision/trial";
 import { expect, test, type Page } from "@playwright/test";
 import { syntheticCamera } from "./support/synthetic-camera";
 
@@ -158,4 +161,31 @@ test("actual locally served model initializes and processes synthetic blank vide
   expect(external).toEqual([]);
   await page.getByRole("button", { name: "Stop tracking" }).click();
   await expect(page.getByRole("button", { name: "Turn camera off" })).toBeVisible();
+});
+
+test("blank synthetic video exports real worker timestamps and bounded measurement summaries", async ({ page }, info) => {
+  test.setTimeout(60000);
+  await syntheticCamera(page);
+  await activate(page);
+  await expect(page.getByRole("status", { name: "Tracking status" })).toHaveText("Hand tracking active.", { timeout: 30000 });
+  await page.getByText("Record or replay a trial").click();
+  await page.getByText("Start trial", { exact: true }).click();
+  await expect(page.getByText(/Recording · local/)).toBeVisible();
+  await page.waitForTimeout(4000);
+  await page.getByText("Stop trial", { exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByText("Export JSON").click();
+  const json = await readFile(await (await download).path(), "utf8");
+  expect(json).not.toMatch(/landmarks|deviceId|bitmap|polygon|audio/i);
+  const trial = parseTrial(json);
+  expect(trial.verified).toBeFalsy();
+  const observations = trial.rows.flatMap(r => r.pipeline ? [r.pipeline] : []);
+  expect(observations.length).toBeGreaterThan(1);
+  expect(observations.some(p => p.started != null && p.finished != null && p.started <= p.finished && p.finished <= p.result)).toBe(true);
+  const metrics = measurements(trial);
+  expect(metrics.processed).toBeGreaterThan(0);
+  expect(metrics.distributions["Start evidence to paint callback"]).toBeNull();
+  await writeFile(info.outputPath("synthetic-metrics.json"), JSON.stringify({
+    browser: page.context().browser()?.version(), samples: observations.length, deliveries: trial.deliveries?.length, metrics,
+  }, null, 2));
 });

@@ -3,25 +3,35 @@ import { camera, defaultHolds, durations, initialTimer, inProgress, interrupt, k
 import type { ContactObservation } from "../vision/contact";
 import type { Sensor } from "../calibration/geometry";
 
+export type TimerMark = { phase: Timer["phase"]; at: number; reason: string; kind: "observation" | "external" | "paint"; evidence?: number; confirmed?: number };
+
 const eventKey = "cuber_vision.timer.events";
 const holdKey = "cuber_vision.timer.holds";
 
-export function createTimerSession() {
+export function createTimerSession(clock = () => performance.now()) {
   let holds = defaultHolds;
   let settings = defaultEvents;
   let frameTime = 0, interval = 0, inference = 0;
   type ResultTime = { result: number; paint?: number };
   let departure: ResultTime | undefined, arrival: ResultTime | undefined;
   let rejected = "";
+  let trace: ((mark: TimerMark) => void) | undefined;
+  let evaluated: number | undefined, issue = "";
+  function placement(reason: string) { evaluated = clock(); issue = reason; }
   let timer = initialTimer();
   let snapshot = { timer, holds, settings, solves: [] as Solve[] };
   const listeners = new Set<() => void>();
   let latest = -Infinity;
   let held = false;
   let editing = false;
-  function apply(next: Timer) {
+  function apply(next: Timer, observed = false) {
     if (next === timer) return;
     const { method, detection, start, stop } = next;
+    if (trace && next.phase !== timer.phase && method === "camera") {
+      const event = next.phase === "running" ? start : next.phase === "stopped" ? stop : null;
+      trace({ phase: next.phase, at: clock(), kind: observed ? "observation" : "external", reason: next.reason,
+        evidence: event?.evidence, confirmed: event?.confirmed });
+    }
     let { solves } = snapshot;
     if (timer.phase === "running" && next.phase === "stopped" && start && stop) {
       solves = [...solves, { id: crypto.randomUUID?.() ?? String(solves.length + 1), completedAt: new Date().toISOString(), valid: true,
@@ -41,11 +51,11 @@ export function createTimerSession() {
   }
   function invalidate(reason: string) {
     held = false;
-    latest = performance.now();
+    latest = clock();
     apply(timer.method === "keyboard" && timer.phase === "stopped" ? { ...timer, blocked: false } : interrupt(timer, reason));
   }
   function reset(method = timer.method) {
-    latest = performance.now();
+    latest = clock();
     held = false;
     rejected = "";
     apply({ ...initialTimer(method), since: latest, blocked: method === "camera" && inProgress(timer) });
@@ -59,11 +69,12 @@ export function createTimerSession() {
     snapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     reset, invalidate, cameraLost,
+    setTrace(listener?: (mark: TimerMark) => void) { trace = listener; },
     trialFrame(origin: number) {
       if (timer.method !== "camera") return;
       const relative = (time?: number | null) => time == null ? null : time - origin;
       const { phase, motion, start, stop } = timer;
-      return { phase, settings, hold: holds.camera, inference: relative(inference),
+      return { phase, settings, evaluated: relative(evaluated), issue, hold: holds.camera, inference: relative(inference),
         leftCandidate: relative(motion?.left.candidate), rightCandidate: relative(motion?.right.candidate),
         arrival: relative(motion?.arrival), start: relative(start?.evidence), startConfirmed: relative(start?.confirmed),
         stop: relative(stop?.evidence), stopConfirmed: relative(stop?.confirmed), reason: motion?.rejection || timer.reason };
@@ -72,9 +83,10 @@ export function createTimerSession() {
       const pending = timer.motion?.arrival;
       return pending != null && now - pending <= maxAge ? pending : now;
     },
-    diagnostics: () => ({ frameTime, interval, inference, departure, arrival, rejected, motion: timer.motion, age: performance.now() - frameTime }),
+    diagnostics: () => ({ frameTime, interval, inference, departure, arrival, rejected, motion: timer.motion, age: clock() - frameTime }),
     paint(phase: Timer["phase"], time: number) {
       if (timer.phase !== phase) return;
+      if (timer.method === "camera") trace?.({ phase, kind: "paint", at: time, reason: "" });
       if (phase === "running" && departure) departure = { ...departure, paint: time };
       if (phase === "stopped" && arrival) arrival = { ...arrival, paint: time };
     },
@@ -110,14 +122,14 @@ export function createTimerSession() {
       try { localStorage.setItem(holdKey, JSON.stringify(holds)); } catch {}
       if (restart) {
         held = false;
-        latest = performance.now();
+        latest = clock();
         apply(initialTimer(timer.method));
       } else apply({ ...timer });
     },
     trialStarted() {
       if (timer.method !== "camera") return;
       if (timer.phase === "running") cameraLost("Diagnostic trial restarted detection");
-      else if (inProgress(timer)) apply(initialTimer());
+      else if (timer.phase !== "interrupted") apply(initialTimer());
     },
     select(method: Method) {
       if (timer.method !== method && !inProgress(timer)) reset(method);
@@ -143,6 +155,8 @@ export function createTimerSession() {
     },
     observe(pair: Record<Sensor, ContactObservation>, time: number, now: number, aspect = 1, completed = now) {
       if (editing || timer.method !== "camera" || time <= latest || !Number.isFinite(time) || time > now) return;
+      evaluated = undefined;
+      issue = "";
       interval = frameTime ? time - frameTime : 0;
       frameTime = time;
       inference = completed;
@@ -150,7 +164,7 @@ export function createTimerSession() {
       latest = time;
       if (timer.phase === "running" && gap > stallMs) return cameraLost("Tracking stalled");
       if ((timer.phase === "priming" || timer.phase === "armed") && gap > maxAge) apply({ ...initialTimer(), reason: "Sensor observation gap" });
-      apply(camera(timer, pair, pair.left.mode, time, now, holds.camera, aspect, settings));
+      apply(camera(timer, pair, pair.left.mode, time, now, holds.camera, aspect, settings, trace ? placement : undefined), true);
     },
   };
 }
