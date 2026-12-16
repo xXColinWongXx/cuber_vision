@@ -185,7 +185,7 @@
     display: grid;
     grid-template-rows: auto minmax(14rem, 1fr) minmax(4.25rem, auto) minmax(4.75rem, auto);
     grid-template-columns: minmax(0, 1fr);
-    height: max(32rem, calc(100svh - 10rem));
+    height: max(28rem, calc(100svh - 13rem));
     padding-left: 8px;
   }
   .camera:not(.calibrating) .previewColumn { display: contents; }

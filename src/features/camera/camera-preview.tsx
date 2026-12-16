@@ -195,7 +195,7 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
         />
       </div></details>
       </div>
-      <div className={styles.calibrationPanel}><CalibrationControls captureFlat={captureFlat} locked={inProgress(timer.snapshot().timer)} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={() => calibration.controller.startStandard(regions)} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
+      <div className={styles.calibrationPanel}><CalibrationControls captureFlat={captureFlat} locked={inProgress(timer.snapshot().timer) || timer.snapshot().inspection !== null} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={() => calibration.controller.startStandard(regions)} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
     </section>
   );
 }
