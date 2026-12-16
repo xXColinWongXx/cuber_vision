@@ -23,6 +23,7 @@ async function tracking(page: Page, reach = 0.1, immediate = false) {
     window.Worker = class extends original {
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
+        if (!String(url).includes("hand-tracking.worker.js")) return;
         (window as unknown as { workerCount: number }).workerCount++;
         const send = this.postMessage.bind(this);
         this.postMessage = (message: { type?: string; releaseFrame?: number }, options?: Transferable[] | StructuredSerializeOptions) => {
@@ -529,8 +530,37 @@ test("synthetic diagnostic run reports measured timing without automatically lab
   await expect(page.getByText(/FPS negotiated .*15\.0/)).toBeVisible();
   await page.getByText("Replay with current settings").click();
   await expect(page.getByText(/Timer replay · .*stopped/)).toBeVisible();
-  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
   await page.getByText("Hardware benchmark · 0 labeled trials").click();
   await page.getByText("Clear benchmark and trial").click();
   await expect(page.getByText("Start trial", { exact: true })).toBeVisible();
+});
+
+test("hands-free inspection requires a fresh placement and puzzle changes preserve tracking", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.15, true);
+  await page.goto("/");
+  await page.getByLabel("Inspection", { exact: true }).selectOption("hands-free");
+  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Enable tracking" }).click();
+  const stream = () => page.locator("video").evaluate((video: HTMLVideoElement) => (video.srcObject as MediaStream).id);
+  const before = await stream();
+  await page.getByLabel("Puzzle", { exact: true }).selectOption("222");
+  await page.getByRole("button", { name: "New scramble" }).click();
+  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
+  const status = page.getByLabel("Timer status");
+  await expect(status).toContainText("armed");
+  const lift = (value: number) => page.evaluate(n => Reflect.set(window, "releaseFrames", n), value);
+  await lift(1);
+  await expect(status).toContainText("Inspection · idle");
+  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "released");
+  await lift(0);
+  await expect(status).toContainText("Inspection · armed");
+  await lift(1);
+  await expect(status).toContainText("running");
+  await lift(0);
+  await expect(status).toContainText("stopped");
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  expect(await stream()).toBe(before);
+  expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
 });

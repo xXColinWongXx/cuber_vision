@@ -25,8 +25,11 @@ async function mockWorker(page: Page, options: { failFirst?: boolean; delay?: nu
     const counters = { created: 0, terminated: 0, frames: 0 };
     Object.assign(window, { workerCounters: counters });
     window.Worker = class extends original {
+      tracking = false;
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
+        if (!String(url).includes("hand-tracking.worker.js")) return;
+        this.tracking = true;
         counters.created++;
         const send = this.postMessage.bind(this);
         this.postMessage = (message: unknown, transfer?: Transferable[] | StructuredSerializeOptions) => {
@@ -34,7 +37,7 @@ async function mockWorker(page: Page, options: { failFirst?: boolean; delay?: nu
           send(message, Array.isArray(transfer) ? transfer : transfer?.transfer ?? []);
         };
       }
-      terminate() { counters.terminated++; super.terminate(); }
+      terminate() { if (this.tracking) counters.terminated++; super.terminate(); }
     };
   });
 }
