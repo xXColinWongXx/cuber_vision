@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/prepare-scrambles.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
@@ -11,10 +12,11 @@
     "test": "playwright test",
     "vision:assets": "node scripts/prepare-vision-assets.mjs",
     "vision:check": "node scripts/prepare-vision-assets.mjs --check",
-    "prebuild": "pnpm vision:check"
+    "prebuild": "pnpm vision:check && node scripts/prepare-scrambles.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.3.0",
+    "cubing": "0.66.1",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

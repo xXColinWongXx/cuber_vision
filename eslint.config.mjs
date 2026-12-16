@@ -7,6 +7,7 @@ const eslintConfig = defineConfig([
   ...nextTs,
   globalIgnores([
     ".next/**",
+    "public/cubing-runtime/**",
     "public/vision/tasks-vision-1.3.0/**",
     "out/**",
     "build/**",
