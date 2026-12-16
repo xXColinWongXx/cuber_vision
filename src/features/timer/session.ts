@@ -1,14 +1,23 @@
-import { defaultEvents, startOptions, stopOptions, type EventSettings } from "./palm-events";
+import type { Practice } from "../solves/practice";
+import { confirmationGap, defaultEvents, startOptions, stopOptions, type EventSettings } from "./palm-events";
 import { camera, defaultHolds, durations, initialTimer, inProgress, interrupt, keyboard, maxAge, stallMs, type Method, type Solve, type Timer } from "./engine";
 import type { ContactObservation } from "../vision/contact";
-import type { Sensor } from "../calibration/geometry";
+import { sensors, type Sensor } from "../calibration/geometry";
 
 export type TimerMark = { phase: Timer["phase"]; at: number; reason: string; kind: "observation" | "external" | "paint"; evidence?: number; confirmed?: number };
 
 const eventKey = "cuber_vision.timer.events";
 const holdKey = "cuber_vision.timer.holds";
 
-export function createTimerSession(clock = () => performance.now()) {
+export type InspectionMode = "off" | "manual" | "hands-free";
+
+export function createTimerSession(clock = () => performance.now(), practice?: Practice) {
+  let mode: InspectionMode = "off";
+  let inspection: number | null = null;
+  let inspected: number | null = null;
+  let warning: ((seconds: number) => void) | undefined;
+  let warned = 0;
+  let diagnostic = false;
   let holds = defaultHolds;
   let settings = defaultEvents;
   let frameTime = 0, interval = 0, inference = 0;
@@ -19,13 +28,32 @@ export function createTimerSession(clock = () => performance.now()) {
   let evaluated: number | undefined, issue = "";
   function placement(reason: string) { evaluated = clock(); issue = reason; }
   let timer = initialTimer();
-  let snapshot = { timer, holds, settings, solves: [] as Solve[] };
+  let snapshot = { timer, holds, settings, mode: mode as InspectionMode, inspection: inspection as number | null, diagnostic, solves: [] as Solve[] };
   const listeners = new Set<() => void>();
   let latest = -Infinity;
   let held = false;
   let editing = false;
   function apply(next: Timer, observed = false) {
-    if (next === timer) return;
+    if (next === timer && inspection === snapshot.inspection && diagnostic === snapshot.diagnostic) return;
+    if (next.phase === "priming" && timer.phase !== "priming" && !diagnostic) {
+      if (mode !== "off" && inspection === null && (mode !== "hands-free" || next.method !== "camera")) return;
+      if (practice && !practice.begin()) return;
+    }
+    if (next.phase === "running" && timer.phase !== "running" && next.start && !diagnostic) {
+      if (mode === "hands-free" && next.method === "camera" && inspection === null) {
+        inspection = next.start.evidence;
+        warned = 0;
+        next = { ...initialTimer(), since: next.start.evidence, readiness: next.readiness, detection: next.detection };
+      } else if (inspection !== null) {
+        inspected = next.start.evidence - inspection;
+        if (inspected >= 17000) return expire();
+        inspection = null;
+      }
+    }
+    if (next.phase === "interrupted" || (next.phase === "idle" && inspection === null && timer.phase !== "idle")) {
+      practice?.cancel();
+      inspection = inspected = null;
+    }
     const { method, detection, start, stop } = next;
     if (trace && next.phase !== timer.phase && method === "camera") {
       const event = next.phase === "running" ? start : next.phase === "stopped" ? stop : null;
@@ -34,7 +62,10 @@ export function createTimerSession(clock = () => performance.now()) {
     }
     let { solves } = snapshot;
     if (timer.phase === "running" && next.phase === "stopped" && start && stop) {
-      solves = [...solves, { id: crypto.randomUUID?.() ?? String(solves.length + 1), completedAt: new Date().toISOString(), valid: true,
+      if (practice) {
+        if (!diagnostic) practice.finish(next, inspected);
+        inspected = null;
+      } else solves = [...solves, { id: crypto.randomUUID?.() ?? String(solves.length + 1), completedAt: new Date().toISOString(), valid: true,
         elapsedMs: stop.evidence - start.evidence, method, detection, start, stop }];
     }
     if (timer.phase === "armed" && next.phase === "idle" && next.reason) rejected = next.reason;
@@ -42,19 +73,35 @@ export function createTimerSession(clock = () => performance.now()) {
     else if (method === "camera" && start !== timer.start) departure = { result: inference };
     if (!stop) arrival = undefined;
     else if (method === "camera" && stop !== timer.stop) arrival = { result: inference };
-    const changed = next.phase !== timer.phase || next.readiness !== timer.readiness || next.method !== timer.method ||
+    const changed = mode !== snapshot.mode || inspection !== snapshot.inspection || diagnostic !== snapshot.diagnostic || next.phase !== timer.phase || next.readiness !== timer.readiness || next.method !== timer.method ||
       next.reason !== timer.reason || next.blocked !== timer.blocked || settings !== snapshot.settings || holds !== snapshot.holds;
     timer = next;
     if (!changed) return;
-    snapshot = { timer, holds, settings, solves };
+    snapshot = { timer, holds, settings, solves, inspection, mode, diagnostic };
     listeners.forEach(listener => listener());
+  }
+  function expire() {
+    practice?.finish(timer, 17000, true);
+    inspection = inspected = null;
+    apply({ ...initialTimer(timer.method), phase: "stopped", blocked: timer.method === "camera" || held, reason: "Inspection DNF" });
+  }
+  function inspect(time = clock()) {
+    if (mode === "off" || inspection !== null || editing || diagnostic || inProgress(timer) || timer.phase === "interrupted") return;
+    if (timer.method === "camera" && (!timer.readiness || time - latest > maxAge)) return;
+    if (practice && !practice.begin()) return;
+    inspection = time;
+    warned = 0;
+    apply({ ...initialTimer(timer.method), readiness: timer.readiness, detection: timer.detection });
   }
   function invalidate(reason: string) {
     held = false;
     latest = clock();
+    if (inspection !== null) return apply({ ...timer, phase: "interrupted", reason, blocked: true });
     apply(timer.method === "keyboard" && timer.phase === "stopped" ? { ...timer, blocked: false } : interrupt(timer, reason));
   }
   function reset(method = timer.method) {
+    practice?.cancel();
+    inspection = inspected = null;
     latest = clock();
     held = false;
     rejected = "";
@@ -68,8 +115,21 @@ export function createTimerSession(clock = () => performance.now()) {
   return {
     snapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    reset, invalidate, cameraLost,
-    setTrace(listener?: (mark: TimerMark) => void) { trace = listener; },
+    reset, invalidate, cameraLost, inspect,
+    inspectionMode(value: InspectionMode) {
+      if (inProgress(timer) || inspection !== null || diagnostic) return;
+      mode = value;
+      apply({ ...timer });
+    },
+    warnings(listener?: (seconds: number) => void) { warning = listener; },
+    setTrace(listener?: (mark: TimerMark) => void) {
+      trace = listener;
+      if (!listener && diagnostic) {
+        diagnostic = false;
+        if (inProgress(timer)) reset();
+        else apply({ ...timer });
+      }
+    },
     trialFrame(origin: number) {
       if (timer.method !== "camera") return;
       const relative = (time?: number | null) => time == null ? null : time - origin;
@@ -91,7 +151,7 @@ export function createTimerSession(clock = () => performance.now()) {
       if (phase === "stopped" && arrival) arrival = { ...arrival, paint: time };
     },
     configureEvents(next: EventSettings) {
-      if (inProgress(timer) || !startOptions.includes(next.start) || !stopOptions.includes(next.stop)) return;
+      if (inspection !== null || inProgress(timer) || !startOptions.includes(next.start) || !stopOptions.includes(next.stop)) return;
       settings = { ...next };
       try { localStorage.setItem(eventKey, JSON.stringify(settings)); } catch {}
       apply({ ...timer });
@@ -116,7 +176,7 @@ export function createTimerSession(clock = () => performance.now()) {
       } catch {}
     },
     configure(next: typeof defaultHolds) {
-      if (timer.phase === "running" || timer.phase === "armed" || !durations.includes(next.camera) || !durations.includes(next.keyboard)) return;
+      if (inspection !== null || timer.phase === "running" || timer.phase === "armed" || !durations.includes(next.camera) || !durations.includes(next.keyboard)) return;
       const restart = timer.phase === "priming" && next[timer.method] !== holds[timer.method];
       holds = { ...next };
       try { localStorage.setItem(holdKey, JSON.stringify(holds)); } catch {}
@@ -128,11 +188,14 @@ export function createTimerSession(clock = () => performance.now()) {
     },
     trialStarted() {
       if (timer.method !== "camera") return;
+      diagnostic = true;
+      inspection = inspected = null;
+      practice?.cancel();
       if (timer.phase === "running") cameraLost("Diagnostic trial restarted detection");
       else if (timer.phase !== "interrupted") apply(initialTimer());
     },
     select(method: Method) {
-      if (timer.method !== method && !inProgress(timer)) reset(method);
+      if (timer.method !== method && !inProgress(timer) && inspection === null && !diagnostic) reset(method);
     },
     editing(value: boolean) {
       editing = value;
@@ -141,10 +204,23 @@ export function createTimerSession(clock = () => performance.now()) {
     key(action: "down" | "up", now: number) {
       if (editing || timer.method !== "keyboard" || held === (action === "down") || now <= latest) return;
       latest = now;
+      if (action === "down" && mode !== "off" && inspection === null && !inProgress(timer) && !timer.blocked) {
+        inspect(now);
+        return;
+      }
       held = action === "down";
       apply(keyboard(timer, action, now, holds.keyboard));
     },
     tick(now: number) {
+      if (inspection !== null) {
+        if (timer.method === "camera" && now - latest > stallMs) return cameraLost("Tracking stalled");
+        const elapsed = now - inspection;
+        const grace = timer.method === "camera" && timer.phase === "armed" ? maxAge + confirmationGap : 0;
+        if (elapsed >= 17000 + grace) return expire();
+        if (grace && elapsed >= 17000 - confirmationGap - maxAge) return;
+        const cue = elapsed >= 12000 ? 12 : elapsed >= 8000 ? 8 : 0;
+        if (cue > warned) { warned = cue; warning?.(cue); }
+      }
       if (timer.method === "keyboard") {
         if (held) apply(keyboard(timer, "hold", now, holds.keyboard));
         return;
@@ -162,9 +238,19 @@ export function createTimerSession(clock = () => performance.now()) {
       inference = completed;
       const gap = time - latest;
       latest = time;
-      if (timer.phase === "running" && gap > stallMs) return cameraLost("Tracking stalled");
+      if ((timer.phase === "running" || inspection !== null) && gap > stallMs) return cameraLost("Tracking stalled");
       if ((timer.phase === "priming" || timer.phase === "armed") && gap > maxAge) apply({ ...initialTimer(), reason: "Sensor observation gap" });
-      apply(camera(timer, pair, pair.left.mode, time, now, holds.camera, aspect, settings, trace ? placement : undefined), true);
+      const next = camera(timer, pair, pair.left.mode, time, now, holds.camera, aspect, settings, trace ? placement : undefined);
+      if (inspection !== null && time >= inspection + 17000 && next.phase !== "running" && next.phase !== "interrupted") {
+        const deadline = inspection + 17000;
+        const pending = sensors.some(key => (next.motion?.[key].candidate ?? deadline) < deadline);
+        if (!pending) return expire();
+      }
+      if (next.phase === "priming" && !diagnostic && mode === "manual" && inspection === null) {
+        apply({ ...timer, readiness: next.readiness, detection: next.detection });
+        return;
+      }
+      apply(next, true);
     },
   };
 }
