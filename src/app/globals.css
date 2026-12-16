@@ -71,7 +71,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
-  min-height: 4rem;
+  min-height: 3rem;
   padding-inline: var(--page-gutter);
 }
 

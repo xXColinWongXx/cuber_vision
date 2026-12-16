@@ -18,25 +18,53 @@
   letter-spacing: -0.025em;
 }
 
-.contextDetails {
+.selection, .scramble, .tools {
   display: flex;
+  align-items: center;
+  justify-content: center;
   flex-wrap: wrap;
-  gap: var(--space-4) var(--space-8);
-  font-size: 0.875rem;
+  gap: 4px 10px;
+  font-size: 0.8125rem;
 }
-
-.contextDetails div {
-  display: flex;
-  gap: var(--space-2);
+.selection select, .editor input {
+  background: var(--background);
+  color: inherit;
+  border: 1px solid var(--border);
+  padding: 4px;
+  max-width: min(13rem, 70vw);
 }
-
-.contextDetails dt {
-  color: var(--muted);
+.timer .selection { margin-top: 8px; }
+.scramble { width: 100%; }
+.scramble p {
+  flex: 1 1 30rem;
+  min-width: 0;
+  max-height: 4.6em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 500 clamp(1rem, 1.35vw, 1.375rem)/1.5 var(--font-numerals);
+  text-align: center;
 }
-
-.contextDetails dd {
-  font-weight: 500;
+.context button, .history button, .selection button {
+  color: var(--accent);
+  cursor: pointer;
+  padding: 5px 3px;
 }
+.workspace button:disabled { color: var(--muted); opacity: 0.65; cursor: default; }
+.history button[aria-pressed=true], .workspace button:hover:enabled { text-decoration: underline; }
+.diagram { width: 100%; height: 9rem; text-align: center; }
+.editor { margin: auto; padding: 1rem; background: var(--background); color: inherit; border: 1px solid var(--border); }
+.editor::backdrop { background: #0006; }
+.editor label { display: grid; margin-block: 1rem; }
+.editor button, .results button { margin-right: 8px; }
+.statistics { font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.statistics strong { color: var(--accent); }
+.history summary { cursor: pointer; padding-block: 4px; }
+.history[open] { flex-basis: 100%; min-width: 0; }
+.results { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); overflow-wrap: anywhere; }
+.results table { width: 100%; text-align: left; margin-top: 8px; }
+.results tr, .results details { border-bottom: 1px solid var(--border); }
+.results th, .results td { padding-block: 4px; }
 
 .practiceSurface {
   display: grid;
@@ -81,7 +109,7 @@
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--space-3) var(--space-6);
+  gap: 4px 12px;
   padding-top: var(--space-2);
   border-top: 1px solid var(--border);
 }
