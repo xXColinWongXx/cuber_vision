@@ -81,7 +81,7 @@ export function CalibrationControls({ advanced, locked, timing, cameraHold, tria
 
       </>}
     </> : <>
-    {(stage === "idle" || state.storageMessage.includes("invalid")) && <p>{state.storageMessage}</p>
+    {(stage === "idle" || state.storageMessage.includes("invalid")) && <p>{state.storageMessage}</p>}
     {state.mismatch && <p role="status">Camera configuration differs from the saved profile. Recalibrate before using these references.</p>}
     {profile && sensors.map(sensor => {
       const issue = compareReferences(profile.references.rest[sensor], profile.references.hover[sensor], profile.camera.height / profile.camera.width).issue;
