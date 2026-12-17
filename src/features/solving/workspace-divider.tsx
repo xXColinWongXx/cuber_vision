@@ -9,9 +9,18 @@ function resize(element: HTMLElement, percent: number, save = true) {
   element.parentElement?.style.setProperty("--timer-share", value + "%");
   element.setAttribute("aria-valuenow", String(value));
   element.setAttribute("aria-valuetext", value + "% timer, " + (100 - value) + "% camera");
+  const range = document.querySelector<HTMLInputElement>("#timer-width");
+  if (range) range.value = String(value);
   if (save) {
     try { localStorage.setItem(storageKey, String(value)); } catch {}
   }
+}
+
+export function WorkspaceWidth() {
+  return <label>Timer width<input type="range" id="timer-width" min={minimum} max={maximum} defaultValue={initial} onChange={event => {
+    const divider = document.querySelector<HTMLElement>('[aria-controls="timer-panel camera-panel"]');
+    if (divider) resize(divider, Number(event.target.value));
+  }} /></label>;
 }
 
 export function WorkspaceDivider() {

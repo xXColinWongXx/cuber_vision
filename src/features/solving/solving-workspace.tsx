@@ -9,7 +9,8 @@ import { defaultEvents, startOptions, stopOptions } from "../timer/palm-events";
 import { sensors } from "../calibration/geometry";
 import { createTimerSession, type TimerSession } from "../timer/session";
 import { useTimerInput } from "../timer/use-timer-input";
-import { WorkspaceDivider } from "./workspace-divider";
+import { Icon } from "./icon";
+import { WorkspaceWidth, WorkspaceDivider } from "./workspace-divider";
 import styles from "./solving-workspace.module.css";
 
 function Clock({ timer, session }: { timer: Timer; session: TimerSession }) {
@@ -50,16 +51,51 @@ function HoldProgress({ timer, duration }: { timer: Timer; duration: number }) {
   return <progress ref={bar} className={styles.progress} max={1} aria-label="Priming progress" />;
 }
 
-function hint(timer: Timer) {
+function hint(timer: Timer, preparing: boolean, inspecting: boolean, ready: boolean, error: boolean, setup: string) {
   const camera = timer.method === "camera";
-  switch (timer.phase) {
-    case "idle": return camera ? timer.blocked ? "Lift hands, then place both palms" : timer.readiness === "Capture flat hands" ? "Capture flat hands in sensor setup" : timer.readiness ? "Place both palms on the sensors" : "Enable camera and tracking" : "Hold Space to get ready";
-    case "priming": return camera ? "Keep both palms still" : "Keep holding Space";
-    case "armed": return camera ? "Ready · Lift either hand" : "Ready · Release Space";
-    case "running": return camera ? "Return both palms to stop" : "Press Space to stop";
-    case "stopped": return camera ? "Lift and replace hands to repeat" : "Hold Space for the next solve";
-    case "interrupted": return timer.reason + " · Reset to retry";
+  if (timer.phase === "interrupted") return timer.reason + " · Reset to retry";
+  if (timer.phase === "running") return camera ? "Return both hands flat to stop." : "Press Space to stop.";
+  if (timer.phase === "armed") {
+    if (preparing && camera) return "Lift either hand to begin inspection.";
+    return camera ? "Lift either hand to start." : "Release Space to start.";
   }
+  if (timer.phase === "priming") {
+    if (preparing && camera) return "Hold to prepare inspection.";
+    return camera ? "Hold your hands still." : "Keep holding Space.";
+  }
+  if (camera && setup) return setup;
+  if (!ready) return error ? "Retry scramble to continue." : "Preparing next scramble…";
+  if (!camera && timer.phase === "stopped") return preparing ? "Scramble again, then tap Space to inspect." : "Scramble again, then hold Space.";
+  if (!camera) return preparing ? "Tap Space to begin inspection." : "Hold Space to prime.";
+  if (timer.blocked) return timer.phase === "stopped" ? "Lift your hands and scramble again." : "Lift both hands to reset.";
+  if (inspecting && timer.motion) return "Inspect the cube.";
+  return preparing ? "Place both hands to begin inspection." : "Place both hands flat.";
+}
+
+function Guide({ camera, enabled, hold }: { camera: boolean; enabled: boolean; hold: number }) {
+  const guide = useRef<HTMLDialogElement>(null);
+  return <>
+    <button className="quiet" onClick={() => guide.current?.showModal()}><Icon name="help" />How to use</button>
+    <dialog className={styles.guide} aria-label="How to use" ref={guide}>
+      <h2>{camera ? "Camera" : "Keyboard"} timing{enabled ? " with inspection" : ""}</h2>
+      <p>Scramble your cube using the moves above.</p>
+      <ol>
+        {camera ? <>
+          <li>Enable your camera. Tracking starts automatically. Frame your desk and capture flat hands once for your setup. Place one open palm down inside each sensor.</li>
+          {enabled && <li>Hold for {hold} ms after placement settles. At blue Inspection ready, lift either hand to inspect. Put the cube down and return both hands flat for a second hold. The countdown continues.</li>}
+          <li>Hold still for {hold} ms after placement settles. Amber means priming. At green Armed, lift either hand to start. Return both hands flat to stop.</li>
+          <li>Lift away, scramble again and replace both hands for the next attempt.</li>
+        </> : <>
+          <li>Select Keyboard timing to focus the timer.</li>
+          {enabled && <li>Tap and release Space to inspect. The countdown continues through the next hold.</li>}
+          <li>Hold Space for {hold} ms. Amber means priming. At green Armed, release Space to start. Press Space to stop, then release it.</li>
+          <li>Scramble again and {enabled ? "tap Space to inspect" : "hold Space to prime"} for the next attempt.</li>
+        </>}
+      </ol>
+      {enabled && <p>Start before 15 seconds. From 15 seconds, +2 applies. At 17 seconds the attempt is DNF.</p>}
+      <button className="primary" onClick={() => { guide.current?.close(); document.getElementById("workspace")?.focus({ preventScroll: true }); }}>Got it</button>
+    </dialog>
+  </>;
 }
 
 function timestamp(event: Timer["start"]) {
@@ -75,23 +111,29 @@ function TimingDetails({ session }: { session: TimerSession }) {
   const { frameTime, interval, inference, departure, arrival, rejected, motion, age } = data;
   const ms = (time?: number | null) => time == null ? "—" : time.toFixed(1) + " ms";
   return <>
-    {frameTime > 0 && <>
-      <p>Frame {ms(frameTime)} · age {ms(age)} · interval {ms(interval)}</p>
-      <p>Result {ms(inference)} · latency {ms(inference - frameTime)}</p>
+    <p>Attempt · {data.attempt ?? "none"} · Priming elapsed {ms(data.primingMs)}</p>
+    <p>Last rejection · {rejected || "none"} · Last reset · {data.resetReason || "none"}</p>
+    {session.snapshot().timer.method === "camera" && <>
+      <p>Left · {data.left} · Right · {data.right}</p>
+      <p>Armed baseline · {data.baseline}</p>
+      <p>Inspection departure · {timestamp(data.inspectionStart)}</p>
+      {frameTime > 0 && <>
+        <p>Frame {ms(frameTime)} · age {ms(age)} · interval {ms(interval)}</p>
+        <p>Result {ms(inference)} · latency {ms(inference - frameTime)}</p>
+      </>}
+      {departure && <p>Start result / paint callback · {ms(departure.result)} / {ms(departure.paint)}</p>}
+      {arrival && <p>Stop result / paint callback · {ms(arrival.result)} / {ms(arrival.paint)}</p>}
+      {motion && <>
+        {sensors.map(key => {
+          const { base, displacement, noise, candidate, previous, speed } = motion[key];
+          return <p key={key}>{key} · armed x/y/width { [base.x, base.y, base.width].map(n => n.toFixed(3)).join("/") }
+            {" "}· angle {base.angle?.toFixed(2)} rad · movement {displacement.toFixed(3)} palms · noise {noise.toFixed(3)}
+            {" "}· speed {speed.toFixed(2)} palms/s · area {previous ? Math.round(previous.area * 100) + "%" : "—"} · departure candidate {ms(candidate)}</p>;
+        })}
+        <p>Arrival candidate {ms(motion.arrival)}</p>
+        <p>{motion.rejection}</p>
+      </>}
     </>}
-    {departure && <p>Start result / paint callback · {ms(departure.result)} / {ms(departure.paint)}</p>}
-    {arrival && <p>Stop result / paint callback · {ms(arrival.result)} / {ms(arrival.paint)}</p>}
-    {motion && <>
-      {sensors.map(key => {
-        const { base, displacement, noise, candidate, previous, speed } = motion[key];
-        return <p key={key}>{key} · armed x/y/width { [base.x, base.y, base.width].map(n => n.toFixed(3)).join("/") }
-          {" "}· angle {base.angle?.toFixed(2)} rad · movement {displacement.toFixed(3)} palms · noise {noise.toFixed(3)}
-          {" "}· speed {speed.toFixed(2)} palms/s · area {previous ? Math.round(previous.area * 100) + "%" : "—"} · departure candidate {ms(candidate)}</p>;
-      })}
-      <p>Arrival candidate {ms(motion.arrival)}</p>
-      <p>{motion.rejection}</p>
-    </>}
-    {rejected && <p>Last failed start · {rejected}</p>}
   </>;
 }
 
@@ -131,40 +173,97 @@ export function SolvingWorkspace() {
       });
     } catch { setAudioError(true); }
   }
-  const prompt = inspection === null && mode !== "off" && !diagnostic && !inProgress(timer) && timer.phase !== "interrupted"
-    ? timer.method === "keyboard" ? "Press Space to inspect" : mode === "manual" ? "Start inspection when tracking is ready" : "Hold and lift to inspect"
-    : mode === "hands-free" && inspection === null && timer.method === "camera" && timer.phase === "armed" && !diagnostic
-      ? "Lift either hand to inspect" : hint(timer);
+  const camera = timer.method === "camera";
+  const enabled = mode !== "off" && !diagnostic;
+  const preparing = enabled && inspection === null && timer.phase !== "running" && timer.phase !== "interrupted";
+  const inspectionReady = camera && preparing && timer.phase === "armed";
+  const inspectionPhase = diagnostic ? "diagnostic" : !enabled ? "off" : inspection !== null ? "countdown"
+    : inspectionReady ? "ready" : timer.phase === "running" ? "finished" : timer.phase === "interrupted" ? "interrupted" : "preparing";
+  const completion = timer.reason === "Inspection DNF" ? "Inspection DNF" : "Solve completed";
+  const label = inspectionReady ? "Inspection ready" : inspection !== null ? "Inspection"
+    : timer.phase === "stopped" ? completion : "";
+  const showPhase = !inspectionReady && timer.phase !== "stopped" && timer.phase !== "idle";
+  const [panel, setPanel] = useState(false);
+  const [diagram, setDiagram] = useState(false);
+  const [setup, setSetup] = useState("Set up your camera.");
+  const [hands, setHands] = useState<HTMLDivElement | null>(null);
+  const [devices, setDevices] = useState<HTMLDivElement | null>(null);
+  const [sensorsPanel, setSensorsPanel] = useState<HTMLDivElement | null>(null);
+  const [advanced, setAdvanced] = useState<HTMLDivElement | null>(null);
+  const prompt = hint(timer, preparing, inspection !== null, Boolean(book.current) || diagnostic, book.error, setup);
+  function focusTimer() { document.getElementById("workspace")?.focus({ preventScroll: true }); }
+  function preferences(open: boolean, target = "preferences") {
+    setPanel(open);
+    requestAnimationFrame(() => {
+      const element = document.getElementById(open ? target : "workspace-settings");
+      element?.focus({ preventScroll: true });
+      element?.scrollIntoView({ block: open ? "start" : "nearest" });
+    });
+  }
+  function inspectionControl(primary: boolean) {
+    return <label><Icon name="timer" />Inspection
+      <select aria-label={primary ? "Inspection" : "Inspection preference"} disabled={busy} value={mode} onChange={event => {
+        session.inspectionMode(event.target.value as typeof mode);
+        if (primary) focusTimer();
+      }}>
+        <option value="off">Off</option>
+        {camera ? <option value="hands-free">Hands-free</option> : <option value="manual">On</option>}
+      </select>
+    </label>;
+  }
   return (
     <main id="workspace" className={styles.workspace} tabIndex={-1}>
-      <PracticeControls practice={practice} book={book} />
+      <PracticeControls practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
       <div className={styles.practiceSurface}>
-        <section id="timer-panel" className={styles.timer} aria-labelledby="timer-heading" data-phase={timer.phase}>
+        <section id="timer-panel" className={styles.timer} aria-labelledby="timer-heading" data-phase={timer.phase} data-inspection-ready={inspectionReady}>
           <h2 id="timer-heading" className="sr-only">Timer</h2>
           <div className={styles.methods} role="group" aria-label="Timing method">
             {(["camera", "keyboard"] as const).map(method => <button key={method} type="button"
-              disabled={busy || !book.current} aria-pressed={timer.method === method}
-              onClick={() => { session.select(method); document.getElementById("workspace")?.focus({ preventScroll: true }); }}>
-              {method === "camera" ? "Camera timing" : "Keyboard timing"}
+              aria-label={method === "camera" ? "Camera timing" : "Keyboard timing"}
+              disabled={busy} aria-pressed={timer.method === method}
+              onClick={() => { session.select(method); focusTimer(); }}>
+              <Icon name={method}/>{method === "camera" ? "Camera" : "Keyboard"}
             </button>)}
           </div>
-          <div className={styles.selection}>
-            <label>Inspection <select aria-label="Inspection" disabled={busy} value={mode} onChange={event => {
-              session.inspectionMode(event.target.value as typeof mode);
-              document.getElementById("workspace")?.focus({ preventScroll: true });
-            }}>
-              <option value="off">Off</option><option value="manual">Manual</option><option value="hands-free">Hands-free</option>
-            </select></label>
-            <label><input type="checkbox" onChange={event => sound(event.target.checked)} /> {audioError ? "Audio unavailable" : "Audio cues"}</label>
-            {mode !== "off" && !busy && <button disabled={!book.current || timer.phase === "interrupted" || (timer.method === "camera" && !timer.readiness)}
-              onClick={() => { session.inspect(); document.getElementById("workspace")?.focus({ preventScroll: true }); }}>Start inspection</button>}
+          <div className={styles.inspection}>
+            {inspectionControl(true)}
+            {enabled && !camera && !busy && <button disabled={!book.current || timer.phase === "interrupted"}
+              onClick={() => { session.inspect(); focusTimer(); }}>Start inspection</button>}
           </div>
-          <Clock timer={timer} session={session} />
-          <HoldProgress timer={timer} duration={holdMs} />
-          <p role="status" aria-label="Timer status" className={styles.status}><strong>{inspection !== null ? "Inspection · " : ""}{timer.phase}</strong> · {prompt}</p>
-          <button className={styles.reset} type="button" onClick={() => { session.reset(); document.getElementById("workspace")?.focus({ preventScroll: true }); }}>
-            {inspection !== null ? "Cancel inspection" : inProgress(timer) ? "Cancel solve" : "Reset timer"}
-          </button>
+          <div className={styles.readout}>
+            <Clock timer={timer} session={session} />
+            <HoldProgress timer={timer} duration={holdMs} />
+            <div role="status" aria-label="Timer status" className={styles.status}>
+              <span className={!label && !showPhase ? "sr-only" : undefined}>
+                {label}<span className={showPhase ? undefined : "sr-only"}>{label && " · "}{timer.phase}</span>
+              </span>
+              <strong>{prompt}</strong>
+              {inspection !== null && timer.phase === "idle" && camera && <small>Return both hands to prime the solve.</small>}
+              {preparing && camera && timer.phase === "idle" && !setup && <small>First lift starts inspection. Second lift starts timing.</small>}
+            </div>
+          </div>
+          <div ref={setHands} hidden={!camera} />
+          {!camera && <p className={styles.keyTip}><kbd>Space</kbd> {timer.phase === "running" ? "Press once to finish"
+            : preparing && !busy ? "Tap to inspect · Hold to prime" : "Hold to prime · Release to start"}</p>}
+          <div className={styles.timerTools}>
+            <Guide camera={camera} enabled={enabled} hold={holdMs} />
+            <button className="quiet" type="button" onClick={() => { session.reset(); focusTimer(); }}>
+              <Icon name="reset" />{inspection !== null || (preparing && inProgress(timer)) ? "Cancel inspection" : inProgress(timer) ? "Cancel solve" : "Reset timer"}
+            </button>
+          </div>
+        </section>
+        <WorkspaceDivider />
+        <CameraPreview cameraHold={holds.camera} timer={session} hands={hands} devices={devices} sensorsPanel={sensorsPanel}
+          advanced={advanced} onSetup={setSetup} cameraSettings={() => preferences(true, "camera-settings")} />
+      </div>
+      <SessionHistory key={book.active.id} practice={practice} book={book} />
+      <section id="preferences" aria-label="Settings" className={styles.preferences} hidden={!panel} tabIndex={-1}
+        onKeyDown={event => { if (event.key === "Escape") preferences(false); }}>
+        <div className={styles.panelTitle}><h2>Settings</h2><button onClick={() => preferences(false)}><Icon name="close"/>Close settings</button></div>
+        <div className={styles.groups}>
+          <section><h3>Timing</h3>
+          {inspectionControl(false)}
+          <label><input type="checkbox" onChange={event => sound(event.target.checked)} /> {audioError ? "Audio unavailable" : "Audio cues at 8 and 12 seconds"}</label>
           <details className={styles.diagnostics}>
             <summary>Priming duration · {holdMs} ms</summary>
             <fieldset className={styles.holds} disabled={inspection !== null || timer.phase === "armed" || timer.phase === "running"}>
@@ -178,6 +277,9 @@ export function SolvingWorkspace() {
               <button type="button" onClick={() => session.configure(defaultHolds)}>Reset durations</button>
             </fieldset>
           </details>
+          </section>
+          <section id="camera-settings" tabIndex={-1}><h3>Camera</h3><div ref={setDevices}/></section>
+          <section><h3>Sensors</h3><div ref={setSensorsPanel}/>
           <details className={styles.diagnostics}>
             <summary>Timing sensitivity</summary>
             <fieldset className={styles.holds} disabled={busy}>
@@ -190,22 +292,28 @@ export function SolvingWorkspace() {
               <button type="button" onClick={() => session.configureEvents(defaultEvents)}>Reset timing sensitivity</button>
             </fieldset>
           </details>
+          </section>
+          <section><h3>Appearance</h3>
+            <WorkspaceWidth />
+            <label><input type="checkbox" checked={diagram} onChange={event => setDiagram(event.target.checked)} />Scramble diagram</label>
+          </section>
+        </div>
+        <section><h3>Advanced diagnostics</h3>
           <details className={styles.diagnostics} onToggle={event => setInspect(event.currentTarget.open)}>
             <summary>Timer diagnostics</summary>
             <p>{timer.method} · {timer.detection ?? (timer.method === "keyboard" ? "manual" : "awaiting sensors")} · {timer.phase} · hold {holdMs} ms</p>
+            <p>Inspection phase · {inspectionPhase} · Scramble · {book.current ? "ready" : book.error ? "unavailable" : "generating"}</p>
             {timer.method === "camera" && <p>Placement · {timer.readiness || "unavailable"}</p>}
             {timer.start && timer.method === "camera" && <p>Start · {timer.departed} palm movement{timer.stop && " · Stop · confirmed bilateral return"}</p>}
             <p>Evidence / confirmation / delay</p>
             <p>Start · {timestamp(timer.start)}</p>
             <p>Stop · {timestamp(timer.stop)}</p>
-            {inspect && timer.method === "camera" && <TimingDetails session={session} />}
+            {inspect && <TimingDetails session={session} />}
             {timer.reason && <p>{timer.reason}</p>}
           </details>
+          <div ref={setAdvanced}/>
         </section>
-        <WorkspaceDivider />
-        <CameraPreview cameraHold={holds.camera} timer={session} />
-      </div>
-      <SessionHistory key={book.active.id} practice={practice} book={book} />
+      </section>
     </main>
   );
 }
