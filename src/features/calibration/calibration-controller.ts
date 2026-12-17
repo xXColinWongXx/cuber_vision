@@ -5,8 +5,8 @@ import { type Reference, type ReferenceKind } from "./sampling";
 import { createReferenceCapture, type CapturePhase } from "./reference-capture";
 import { cameraChanged, parseProfile, type CalibrationProfile, type CameraConfiguration } from "./profile";
 
-export type CalibrationStage = "idle" | "setup" | "regions" | ReferenceKind | "review";
-export type CalibrationState = { settings: SensorSettings; settingsMessage: string; stage: CalibrationStage; regions: Regions; references: Partial<Record<ReferenceKind, Reference>>; collecting: boolean; progress: number; count: number; message: string; assignment: string; saved: CalibrationProfile | null; storageMessage: string; mismatch: boolean; durationMs: number; preparationMs: number; capturePhase: CapturePhase; countdown: number; expanded: boolean; occupied: { left: boolean; right: boolean } };
+export type CalibrationStage = "idle" | "setup" | "regions" | ReferenceKind | "review" | "flat";
+export type CalibrationState = { candidate?: CalibrationProfile; settings: SensorSettings; settingsMessage: string; stage: CalibrationStage; regions: Regions; references: Partial<Record<ReferenceKind, Reference>>; collecting: boolean; progress: number; count: number; message: string; assignment: string; saved: CalibrationProfile | null; storageMessage: string; mismatch: boolean; durationMs: number; preparationMs: number; capturePhase: CapturePhase; countdown: number; expanded: boolean; occupied: { left: boolean; right: boolean } };
 export function createCalibrationController(now = () => performance.now()) {
   let state: CalibrationState = { settings: defaults, settingsMessage: "", stage: "idle", regions: structuredClone(initialRegions), references: {}, collecting: false, progress: 0, count: 0, message: "", assignment: "No current observations.", saved: null, storageMessage: "No saved calibration.", mismatch: false, durationMs: 2500, preparationMs: 5000, capturePhase: "idle", countdown: 0, expanded: false, occupied: { left: false, right: false } };
   const listeners = new Set<() => void>();
@@ -18,7 +18,7 @@ export function createCalibrationController(now = () => performance.now()) {
   function interrupt(message: string) {
     capture = null;
     latest = null;
-    publish({ stage: "idle", expanded: false, references: {}, collecting: false, capturePhase: "idle", progress: 0, count: 0, message, regions: state.saved?.regions ?? structuredClone(initialRegions) });
+    publish({ stage: "idle", candidate: undefined, expanded: false, references: {}, collecting: false, capturePhase: "idle", progress: 0, count: 0, message, regions: state.saved?.regions ?? structuredClone(initialRegions) });
   }
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -72,7 +72,19 @@ export function createCalibrationController(now = () => performance.now()) {
     startStandard(regions: Regions) {
       if (state.stage === "idle") publish({ stage: "regions", regions, message: "", settingsMessage: "", capturePhase: "idle" });
     },
-    finishStandard() { interrupt(""); },
+    flat(candidate?: CalibrationProfile) {
+      if (state.stage === "regions" && state.settings.mode === "standard" || state.stage === "review" && candidate)
+        publish({ stage: "flat", candidate, capturePhase: "idle", message: "" });
+    },
+    back() {
+      capture = null;
+      if (state.stage === "flat" && state.candidate) publish({ stage: "review", candidate: undefined });
+      else if (state.stage === "regions") publish({ stage: "setup", message: "" });
+      else if (state.stage === "hover" || state.stage === "release" || state.stage === "review") {
+        const stage = state.stage === "hover" ? "rest" : state.stage === "release" ? "hover" : "release";
+        publish({ stage, collecting: false, capturePhase: "idle", message: "" });
+      } else publish({ stage: "regions", collecting: false, references: {}, message: "", capturePhase: "idle" });
+    },
     begin() { capture = null; publish({ stage: "setup", regions: state.saved?.regions ?? structuredClone(initialRegions), references: {}, collecting: false, capturePhase: "idle", count: 0, progress: 0, message: "" }); },
     cancel() { interrupt("Calibration cancelled. Saved calibration is unchanged."); },
     setRegions(regions: Regions) {
@@ -102,6 +114,8 @@ export function createCalibrationController(now = () => performance.now()) {
       const kind = state.stage as ReferenceKind;
       const references = { ...state.references };
       delete references[kind];
+      if (kind === "rest") delete references.hover;
+      if (kind !== "release") delete references.release;
       capture = createReferenceCapture(kind, state.regions, state.durationMs, state.preparationMs, now);
       publish({ collecting: true, capturePhase: "preparing", countdown: state.preparationMs / 1000, references, progress: 0, count: 0, message: "Get into position" });
     },
@@ -112,7 +126,7 @@ export function createCalibrationController(now = () => performance.now()) {
       return parseProfile(JSON.stringify({ version: 2, model: "hand-landmarker-float16-1/tasks-vision-1.3.0", createdAt: new Date().toISOString(), regions: state.regions, camera, references: { rest, hover, release } }));
     },
     saved(profile: CalibrationProfile, persisted: boolean) {
-      publish({ saved: profile, stage: "idle", expanded: false, capturePhase: "idle", references: {}, mismatch: false, storageMessage: persisted ? "Calibration saved on this device." : "Storage unavailable. New calibration is available for this page only; the previous stored profile is unchanged.", message: "" });
+      publish({ saved: profile, candidate: undefined, stage: "idle", expanded: false, capturePhase: "idle", references: {}, mismatch: false, storageMessage: persisted ? "Calibration saved on this device." : "Storage unavailable. New calibration is available for this page only; the previous stored profile is unchanged.", message: "" });
     },
     deleted(success: boolean) {
       if (success) { interrupt(""); publish({ saved: null, mismatch: false, regions: structuredClone(initialRegions), storageMessage: "Saved calibration deleted." }); }

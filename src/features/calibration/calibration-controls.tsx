@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { openHand, placementIssue, tiltLimit, minimumArea } from "../vision/placement";
 import { useCaptureAudio } from "./use-capture-audio";
 import type { CalibrationState, createCalibrationController } from "./calibration-controller";
@@ -21,14 +22,12 @@ type Props = {
   onPolygon: (visible: boolean) => void;
   onSettings: (settings: Partial<SensorSettings>) => void;
   onSetup: () => void;
-  onSaveStandard: () => void;
   cameraChanged: boolean;
   contact: Snapshot | null;
-  captureFlat: () => void; locked: boolean;
+  advanced: HTMLDivElement | null; locked: boolean;
   state: CalibrationState;
   controller: ReturnType<typeof createCalibrationController>;
   cameraReady: boolean;
-  onSave: () => void;
   onDelete: () => void;
 };
 const instructions = {
@@ -40,7 +39,7 @@ const instructions = {
   review: "Review the captured references before saving. These are your labeled poses, not verified surface contact.",
 };
 const titles = { setup: "Camera setup", regions: "Adjust sensors", rest: "Resting reference", hover: "Hovering reference", release: "Release movement", review: "Review calibration" };
-export function CalibrationControls({ captureFlat, locked, timing, cameraHold, trial, polygon, onPolygon, onSettings, onSetup, onSaveStandard, cameraChanged, contact, state, controller, cameraReady, onSave, onDelete }: Props) {
+export function CalibrationControls({ advanced, locked, timing, cameraHold, trial, polygon, onPolygon, onSettings, onSetup, cameraChanged, contact, state, controller, cameraReady, onDelete }: Props) {
   const stage = state.stage;
   const { mode, sensitivity } = state.settings;
   const standard = mode === "standard";
@@ -49,16 +48,20 @@ export function CalibrationControls({ captureFlat, locked, timing, cameraHold, t
   const audio = useCaptureAudio(state);
   const referenceStage = stage === "rest" || stage === "hover" || stage === "release";
   const profile = stage === "review" ? controller.profile() : stage === "idle" && !state.mismatch ? state.saved : null;
+  if (stage === "flat") return null;
   return <section className={`${styles.controls} ${stage === "idle" ? styles.idle : ""}`} aria-labelledby="calibration-heading">
-    <h3 id="calibration-heading">{standard ? "Virtual sensors" : "Calibration"}</h3>
-    {stage === "idle" && <select aria-label="Detection mode" value={mode} onChange={event => onSettings({ mode: event.target.value as SensorSettings["mode"] })}>
+    <h3 id="calibration-heading" className="sr-only">{standard ? "Virtual sensors" : "Calibration"}</h3>
+    {stage === "idle" && <label>Detection mode<select aria-label="Detection mode" value={mode} onChange={event => {
+      if (locked && !window.confirm("Interrupt timing and change detection mode?")) return;
+      onSettings({ mode: event.target.value as SensorSettings["mode"] });
+    }}>
       <option value="standard">Standard</option>
       <option value="precision">Precision · experimental</option>
-    </select>}
+    </select></label>}
     {state.settingsMessage && <p role="status">{state.settingsMessage}</p>}
     {standard ? <>
-      {cameraReady && <>
-        <label>Release Sensitivity <select value={sensitivity} onChange={event => onSettings({ sensitivity: event.target.value as Sensitivity })}>
+      {cameraReady && stage === "idle" && <>
+        <fieldset disabled={locked}><label>Release Sensitivity <select value={sensitivity} onChange={event => onSettings({ sensitivity: event.target.value as Sensitivity })}>
           {Object.keys(presets).map(key => <option key={key} value={key}>{key[0].toUpperCase() + key.slice(1)}</option>)}
         </select></label>
         {sensitivity !== "balanced" && <button type="button" onClick={() => onSettings({ sensitivity: "balanced" })}>Reset sensitivity</button>}
@@ -72,39 +75,36 @@ export function CalibrationControls({ captureFlat, locked, timing, cameraHold, t
           </select></label>
           <label><input type="checkbox" checked={polygon} onChange={event => onPolygon(event.target.checked)} /> Show palm polygons</label>
           <button type="button" onClick={() => onSettings({ sensitivity: "balanced", placement: undefined, tolerance: undefined })}>Reset detector</button>
-        </details>
+        </details></fieldset>
         {cameraChanged && <p>Camera changed. Check sensor placement before use.</p>}
         <p>Still palms can activate while hovering.</p>
-        {!contact && stage !== "idle" && <p>Open Camera &amp; tracking controls to enable tracking.</p>}
+
       </>}
     </> : <>
-    <p>{state.storageMessage}</p>
+    {(stage === "idle" || state.storageMessage.includes("invalid")) && <p>{state.storageMessage}</p>
     {state.mismatch && <p role="status">Camera configuration differs from the saved profile. Recalibrate before using these references.</p>}
     {profile && sensors.map(sensor => {
       const issue = compareReferences(profile.references.rest[sensor], profile.references.hover[sensor], profile.camera.height / profile.camera.width).issue;
       return issue && <p key={sensor}>{sensor === "left" ? "Left" : "Right"} sensor unavailable. {issue}</p>;
     })}
     </>}
-    {cameraReady && (standard || (stage === "idle" && profile)) && <strong role="status" aria-label="Sensor test">
+    {cameraReady && stage === "idle" && (standard || profile) && <strong role="status" aria-label="Sensor test">
       {both ? standard ? "Both sensors active" : "Both sensors estimate contact" : sensors.map(sensor =>
         (sensor === "left" ? "Left " : "Right ") + (contact?.reading[sensor].stable ?? "unknown")).join(" · ")}
     </strong>}
-    {contact && stage === "idle" && <>
-      <button type="button" disabled={locked} onClick={captureFlat}>
-        {contact.capturing ? "Cancel flat capture" : contact.calibrated ? "Recapture flat hands" : "Capture flat hands"}
-      </button>
-      {contact.warning && <p>{contact.warning}</p>}
-      {contact.capturing ? <p role="status">Rest both palms face down in separate sensors. Keep fingers open and still for half a second.</p>
-        : !contact.calibrated && <p>Capture both hands flat before camera timing. Repeat if the camera moves.</p>}
-    </>}
-    {standard && <TrialControls timing={timing} cameraHold={cameraHold} trial={trial} settings={state.settings} available={Boolean(contact && !contact.capturing)} />}
-    {contact && <Diagnostics contact={contact} sensitivity={sensitivity} />}
-    {stage === "idle" && standard ? <button type="button" disabled={!cameraReady} onClick={onSetup}>Set up sensors</button> : stage === "idle" ? <div className={styles.actions}>
-      <button type="button" onClick={controller.begin} disabled={!cameraReady}>{state.saved ? "Recalibrate" : "Calibrate sensors"}</button>
-      {state.saved && <button type="button" onClick={onDelete}>Delete saved calibration</button>}
+    {advanced && createPortal(<>
+      {standard && <TrialControls timing={timing} cameraHold={cameraHold} trial={trial} settings={state.settings} available={Boolean(!locked && contact && !contact.capturing && contact.stage !== "testing" && stage === "idle")} />}
+      {contact && stage === "idle" && <Diagnostics contact={contact} sensitivity={sensitivity} />}
+    </>, advanced)}
+    {stage === "idle" ? <div className={styles.actions}>
+      {standard ? <button disabled={!cameraReady || locked} onClick={onSetup}>Edit sensor positions</button> : <>
+        {!cameraReady && <button disabled>Calibrate sensors</button>}
+        {state.saved && <button disabled={locked} type="button" onClick={onDelete}>Delete saved calibration</button>}
+      </>}
+      <p>{standard ? "Standard uses a flat-hand reference. Repeat capture if you move your camera." : "Precision also requires rest, hover and release calibration."}</p>
     </div> : <>
-      <h4>{titles[stage]}</h4>
-      <p>{standard ? "Frame both hands and the cube. Drag or resize each sensor. Enable tracking and rest your palms, reach toward the cube, then return. Check both labels before saving." : instructions[stage]}</p>
+      {stage !== "regions" && <h4>{titles[stage]}</h4>}
+      {stage !== "regions" && <p>{instructions[stage]}</p>}
       {stage === "regions" && <>
         <details className={styles.numeric}><summary>Numeric sensor editing</summary><div className={styles.fields}>
           {sensors.map((sensor) => <fieldset key={sensor}>
@@ -114,7 +114,7 @@ export function CalibrationControls({ captureFlat, locked, timing, cameraHold, t
             </label>)}
           </fieldset>)}
         </div></details>
-        <p>Percentages refer to the unmirrored camera image. Sensors need a gap and at least 12% width and height.</p>
+
         <button type="button" onClick={controller.resetRegions}>Reset sensor regions</button>
       </>}
       {referenceStage && <>
@@ -125,7 +125,7 @@ export function CalibrationControls({ captureFlat, locked, timing, cameraHold, t
         </div>
         <label className={styles.audio}><input type="checkbox" checked={audio.enabled} onChange={(event) => void audio.enable(event.target.checked)} /> Audible cues</label>
         {audio.message && <p>{audio.message}</p>}
-        {state.collecting ? <><p>{state.capturePhase === "preparing" ? `Preparation: ${state.countdown} seconds` : state.capturePhase === "waiting" ? "Waiting for placement" : state.capturePhase === "holding" ? "Establishing a stable resting position" : `${state.count} observations`}</p><button type="button" onClick={controller.stopCollection}>Cancel capture</button></> : <button type="button" onClick={controller.collect}>{state.references[stage] ? "Repeat capture" : "Capture reference"}</button>}
+        {state.collecting ? <><p>{state.capturePhase === "preparing" ? `Preparation: ${state.countdown} seconds` : state.capturePhase === "waiting" ? "Waiting for placement" : state.capturePhase === "holding" ? "Establishing a stable resting position" : `${state.count} observations`}</p><button type="button" onClick={controller.stopCollection}>Cancel capture</button></> : <button type="button" className={state.references[stage] ? "" : "primary"} onClick={controller.collect}>{state.references[stage] ? "Repeat capture" : "Capture reference"}</button>}
 
       </>}
       {stage === "review" && <>
@@ -133,14 +133,8 @@ export function CalibrationControls({ captureFlat, locked, timing, cameraHold, t
         <details><summary>Reference quality</summary><p>Position variation relative to palm width; lower values indicate a steadier pose.</p>{(["rest", "hover"] as const).map((kind) => <p key={kind}>{kind}: left {state.references[kind]?.left.stability.toFixed(3)}, right {state.references[kind]?.right.stability.toFixed(3)}</p>)}<p>Release displacement and velocity use palm widths and seconds, not physical distance.</p></details>
       </>}
       <div className={styles.actions}>
-        {standard ? <>
-          <button type="button" onClick={onSaveStandard} disabled={!cameraReady}>Save sensors</button>
-          <button type="button" onClick={controller.finishStandard}>Cancel setup</button>
-        </> : <>
-        {stage === "review" ? <button type="button" onClick={onSave}>Save calibration</button> : <button type="button" onClick={controller.next} disabled={state.collecting || (referenceStage && !state.references[stage])}>Continue</button>}
-        <button type="button" onClick={controller.begin}>Restart calibration</button>
-        <button type="button" onClick={controller.cancel}>Cancel calibration</button>
-        </>}
+        {stage === "review" ? <button className="primary" disabled={!profile || sensors.some(key => compareReferences(profile.references.rest[key], profile.references.hover[key], profile.camera.height / profile.camera.width).issue)} onClick={() => profile && controller.flat(profile)}>Continue to flat hands</button> :
+          !state.collecting && (!referenceStage || state.references[stage]) && <button className="primary" onClick={standard ? () => controller.flat() : controller.next} disabled={stage === "regions" && (!contact?.fit || !!state.message)}>Continue</button>}
       </div>
     </>}
     <p role="status" aria-label="Calibration status">{state.message}</p>
