@@ -29,7 +29,7 @@ test("loads an honest inactive workspace without camera access or external reque
   await expect(page.getByText("Camera is off.", { exact: true }).first()).toBeVisible();
   await openSettings(page);
   await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up camera timing" })).toBeVisible();
   await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
   await expect(page.getByRole("button", { name: "Enable tracking" })).toBeDisabled();
   await page.keyboard.press("Space");

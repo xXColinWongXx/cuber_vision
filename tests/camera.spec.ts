@@ -37,7 +37,7 @@ for (const [error, message] of [
   test(`${error} is recoverable through explicit retry`, async ({ page }) => {
     await syntheticCamera(page, { error });
     await page.goto("/");
-    await page.getByRole("button", { name: "Enable camera" }).click();
+    await page.getByRole("button", { name: "Set up camera timing" }).click();
     await expect(page.getByRole("status", { name: "Camera status" })).toContainText(message);
     expect((await mockState(page)).calls).toHaveLength(1);
     await page.getByRole("button", { name: "Retry camera" }).click();
@@ -49,12 +49,12 @@ for (const [error, message] of [
 test("cancel abandons a permission request and stops the late stream", async ({ page }) => {
   await syntheticCamera(page, { delayed: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.getByRole("status", { name: "Camera status" })).toContainText("Requesting camera access");
   await page.getByRole("button", { name: "Cancel request" }).click();
   await page.evaluate(() => (window as unknown as CameraTestWindow).cameraTest.resolve(0));
   await expect.poll(async () => (await mockState(page)).stops).toBe(1);
-  await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up camera timing" })).toBeVisible();
   await expect(page.locator("video")).toHaveJSProperty("srcObject", null);
 });
 
@@ -78,7 +78,7 @@ test("switches devices and handles track termination", async ({ page }) => {
 test("page hiding stops capture and does not automatically restart", async ({ page }) => {
   await syntheticCamera(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.locator("video")).toBeVisible();
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
@@ -90,14 +90,14 @@ test("page hiding stops capture and does not automatically restart", async ({ pa
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(page.getByRole("button", { name: "Enable camera" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up camera timing" })).toBeVisible();
   expect((await mockState(page)).calls).toHaveLength(1);
 });
 
 test("playback errors release the stream and offer retry", async ({ page }) => {
   await syntheticCamera(page, { playbackError: true });
   await page.goto("/");
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.getByRole("status", { name: "Camera status" })).toContainText("Camera preview could not play");
   await expect(page.getByRole("button", { name: "Retry camera" })).toBeVisible();
   expect((await mockState(page)).stops).toBe(1);
@@ -121,7 +121,7 @@ test("mirror preference persists without restarting capture", async ({ page }) =
   await page.goto("/");
   const mirror = page.getByRole("checkbox", { name: "Mirror preview" });
   await expect(mirror).not.toBeChecked();
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.locator("video")).toBeVisible();
   await mirror.check();
   await expect(page.locator("video")).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
@@ -129,7 +129,7 @@ test("mirror preference persists without restarting capture", async ({ page }) =
   expect((await mockState(page)).stops).toBe(0);
   await page.getByRole("button", { name: "Turn camera off" }).click();
   await expect(mirror).toBeChecked();
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.locator("video")).toBeVisible();
   await expect(mirror).toBeChecked();
   await page.reload();
@@ -150,7 +150,7 @@ test("mirror remains usable when browser storage is restricted", async ({ page }
   await expect(mirror).not.toBeChecked();
   await mirror.check();
   await expect(mirror).toBeChecked();
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.locator("video")).toBeVisible();
   await expect(page.locator("video")).toHaveCSS("transform", "matrix(-1, 0, 0, 1, 0, 0)");
   await page.getByRole("button", { name: "Turn camera off" }).click();
@@ -160,7 +160,7 @@ for (const [width, height] of [[1280, 720], [640, 480], [480, 640]]) {
   test(`preview preserves the full ${width} by ${height} source frame`, async ({ page }) => {
     await syntheticCamera(page, { width, height, reportedWidth: 1280, reportedHeight: 720 });
     await page.goto("/");
-    await page.getByRole("button", { name: "Enable camera" }).click();
+    await page.getByRole("button", { name: "Set up camera timing" }).click();
     const video = page.locator("video");
     await expect(video).toBeVisible();
     await expect.poll(async () => {

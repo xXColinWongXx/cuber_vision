@@ -42,6 +42,28 @@ async function tracking(page: Page, reach = 0.1, immediate = false, delay = 0) {
     };
   });
 }
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+async function verify(page: Page, hide = false) {
+  await button(page, "Capture flat hands").click();
+  await button(page, "Test timing").click();
+  const prompt = page.getByLabel("Setup prompt");
+  await expect(prompt).toContainText("Lift either hand", { timeout: 7000 });
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(prompt).toContainText("Return both hands flat");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(prompt).toContainText("Timing test passed");
+  if (hide) await page.evaluate(() => Reflect.set(window, "pose", "hidden"));
+  await button(page, "Save and begin solving").click();
+}
+
+async function configure(page: Page, hide = false) {
+  if (!await button(page, "Exit setup").isVisible()) await button(page, "Set up camera timing").click();
+  await button(page, "Position sensors").click();
+  await button(page, "Continue").click();
+  await verify(page, hide);
+}
+
 async function setup(page: Page, dimensions: { width?: number; height?: number } = {}) {
   await syntheticCamera(page, dimensions);
   await tracking(page);
@@ -51,8 +73,8 @@ async function setup(page: Page, dimensions: { width?: number; height?: number }
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Tracking status" })).toHaveText("Hand tracking active.");
-  await page.getByRole("button", { name: /^(Calibrate sensors|Recalibrate)$/ }).click();
-  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await button(page, "Set up camera timing").click();
+  await button(page, "Position sensors").click();
 }
 
 test("sensor editor supports numeric and pointer edits, mirror mapping and locked presentation", async ({ page }) => {
@@ -82,11 +104,11 @@ test("sensor editor supports numeric and pointer edits, mirror mapping and locke
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(move).toHaveCount(0);
   await expect(page.getByText(/^Left sensor/)).toBeVisible();
-  await page.getByRole("button", { name: "Cancel calibration" }).click();
+  await page.getByRole("button", { name: "Exit setup" }).click();
   await expect(page.getByText(/^Left sensor/)).toHaveCount(0);
 });
 
-test("guided references save only summaries, restore across reload, survive mirror and flag camera replacement", async ({ page }) => {
+test("overlapping Precision references preserve prior summaries across reload, reflection and replacement", async ({ page }) => {
   test.setTimeout(60_000);
   await page.addInitScript(profile => {
     if (!localStorage.getItem("cuber_vision.calibration.v1")) localStorage.setItem("cuber_vision.calibration.v1", JSON.stringify(profile));
@@ -106,12 +128,13 @@ test("guided references save only summaries, restore across reload, survive mirr
     await page.getByRole("button", { name: "Continue", exact: true }).click();
   }
   await expect(page.getByRole("heading", { name: "Review calibration" })).toBeVisible();
-  await page.getByRole("button", { name: "Save calibration", exact: true }).click();
-  await expect(page.getByText("Calibration saved on this device.", { exact: true })).toBeVisible();
-  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "unknown");
+  await expect(button(page, "Continue to flat hands")).toBeDisabled();
   await expect(page.getByText(/Left sensor unavailable.*overlap/)).toBeVisible();
+  await button(page, "Exit setup").click();
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("data-state", "contact");
   const raw = await page.evaluate(() => localStorage.getItem("cuber_vision.calibration.v1"));
-  expect(raw).not.toBeNull();
+  expect(JSON.parse(raw!)).toEqual(contactProfile());
   expect(raw!.length).toBeLessThan(20_000);
   expect(raw).not.toContain("landmarks");
   expect(raw).not.toContain("anchors");
@@ -222,7 +245,7 @@ test("all orientation combinations persist, align sensor editing and preserve ca
   await expect(page.getByRole("button", { name: "Exit expanded view" })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "Cancel calibration" }).click();
+  await page.getByRole("button", { name: "Exit setup" }).click();
   await expect(page.getByRole("region", { name: "Timer", exact: true })).toBeVisible();
   expect(await page.locator("video").evaluate((video: HTMLVideoElement) => (video.srcObject as MediaStream).id)).toBe(streamId);
   expect(await page.evaluate(() => (window as unknown as { workerCount: number }).workerCount)).toBe(1);
@@ -241,8 +264,8 @@ test("blocked audio leaves visual preparation usable and cancellation clears pen
   await expect(page.getByRole("status", { name: "Camera capture prompt" })).toContainText("Get ready");
   await page.getByRole("button", { name: "Cancel capture", exact: true }).click();
   await expect(page.getByRole("status", { name: "Camera capture prompt" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Cancel calibration", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Calibrate sensors" })).toBeVisible();
+  await page.getByRole("button", { name: "Exit setup", exact: true }).click();
+  await expect(button(page, "Set up camera timing")).toBeVisible();
 });
 
 test("live sensor states follow source regions through flips and resizing without restarting inference", async ({ page }) => {
@@ -292,20 +315,23 @@ test("standard live setup, presets and precision switching preserve the worker a
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
   const status = page.getByRole("status", { name: "Sensor test" });
   await expect(status).toHaveText("Both sensors active");
-  await page.getByText("Set up sensors", { exact: true }).click();
-  await page.getByText("Numeric sensor editing", { exact: true }).click();
-  await page.getByLabel("left sensor horizontal percent").fill("10");
   await page.getByLabel("Sensitivity").selectOption("deliberate");
-  await expect(status).toHaveText("Both sensors active");
   await page.getByText("Virtual sensor diagnostics").click();
   await expect(page.getByText(/Mode · standard deliberate/)).toBeVisible();
   await page.evaluate(() => { Reflect.set(window, "releaseFrames", 1); });
   await expect(page.getByText(/left released · Moved away/).first()).toBeVisible();
-  await page.getByText("Save sensors", { exact: true }).click();
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await button(page, "Set up camera timing").click();
+  await button(page, "Position sensors").click();
+  await page.getByText("Numeric sensor editing", { exact: true }).click();
+  await page.getByLabel("left sensor horizontal percent").fill("10");
+  await button(page, "Continue").click();
+  await verify(page, true);
   expect(await page.evaluate(() => localStorage.getItem("cuber_vision.calibration.v1"))).toBeNull();
   await mode.selectOption("precision");
   await expect(page.getByText("No saved calibration.")).toBeVisible();
   await mode.selectOption("standard");
+  await page.evaluate(() => { Reflect.set(window, "pose", ""); Reflect.set(window, "releaseFrames", 1); });
   await page.getByText("Virtual sensor diagnostics").click();
   await expect(page.getByText(/Insufficient palm area/).first()).toBeVisible();
   await page.evaluate(() => { Reflect.set(window, "releaseFrames", 0); });
@@ -313,6 +339,7 @@ test("standard live setup, presets and precision switching preserve the worker a
   expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
   await page.reload();
   await openSettings(page);
+  await page.evaluate(() => Reflect.set(window, "pose", "hidden"));
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByLabel("Sensitivity")).toHaveValue("deliberate");
   await expect(page.locator('[data-sensor="left"]')).toHaveAttribute("style", /left: 10%/);
@@ -353,8 +380,7 @@ test("camera starts on a real detector release sequence and stops once on fresh 
   await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const status = page.getByRole("status", { name: "Timer status" });
   await expect(status).toContainText("armed");
   await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
@@ -382,8 +408,7 @@ for (const change of ["detector", "visibility", "camera"]) test("running solve i
   await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const status = page.getByRole("status", { name: "Timer status" });
   await expect(status).toContainText("armed");
   await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
@@ -405,10 +430,9 @@ test("live split preserves inference, overlay mapping and camera priming", async
   await syntheticCamera(page, { width: 1280, height: 720 });
   await tracking(page);
   await page.goto("/");
-  await page.getByRole("button", { name: "Enable camera" }).click();
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const status = page.getByRole("status", { name: "Timer status" });
   await expect(status).toContainText("priming");
   await expect.poll(() => page.getByRole("progressbar", { name: "Priming progress" }).evaluate(el => (el as HTMLProgressElement).value)).toBeGreaterThan(0);
@@ -447,8 +471,7 @@ test("changing camera duration while priming restarts only the hold", async ({ p
   await duration.selectOption("3000");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const progress = page.getByRole("progressbar", { name: "Priming progress" });
   const value = () => progress.evaluate(el => (el as HTMLProgressElement).value);
   await expect.poll(value).toBeGreaterThan(0.2);
@@ -484,8 +507,7 @@ test("small in-region movement drives timing independently of placement settings
   await expect(area).toHaveValue("0.9");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const status = page.getByRole("status", { name: "Timer status" });
   await expect(status).toContainText("armed");
   await expect(movement).toBeDisabled();
@@ -507,14 +529,13 @@ test("flat reference survives reload and preview reflections, but camera replace
   await tracking(page);
   const status = page.getByRole("status", { name: "Timer status" });
   const enable = async () => {
-    await page.getByRole("button", { name: "Enable camera" }).click();
+    await page.getByRole("button", { name: "Set up camera timing" }).click();
     await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
   };
   await page.goto("/");
   await enable();
-  await expect(status).toContainText("Capture flat hands");
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await expect(button(page, "Position sensors")).toBeVisible();
+  await configure(page);
   await expect(status).toContainText("armed");
   for (const label of ["Mirror preview", "Flip vertically"]) {
     await page.getByLabel(label).click();
@@ -529,7 +550,7 @@ test("flat reference survives reload and preview reflections, but camera replace
   await expect(status).toContainText("interrupted");
   await page.getByText("Reset timer").click();
   await page.getByRole("button", { name: "Enable tracking" }).click();
-  await expect(page.getByText("Camera changed. Recapture flat hands.")).toBeVisible();
+  await expect(page.getByText("Camera changed. Check framing, sensors and flat hands again.")).toBeVisible();
   await expect(status).toContainText("idle");
 });
 
@@ -540,11 +561,8 @@ test("synthetic diagnostic run reports measured timing without automatically lab
   await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Begin solving" })).toBeVisible();
-  await page.evaluate(() => Reflect.set(window, "pose", "hidden"));
-  await page.getByRole("button", { name: "Begin solving" }).click();
-  await expect(page.getByText("Recapture flat hands", { exact: true })).toBeVisible();
+  await configure(page, true);
+  await expect(page.getByText("Reconfigure camera", { exact: true })).toBeVisible();
   await page.getByText("Record or replay a trial").click();
   await page.getByLabel("Trial label").selectOption("normal solve");
   await page.getByText("Start trial", { exact: true }).click();
@@ -572,6 +590,7 @@ test("hands-free inspection requires a fresh placement and puzzle changes preser
   await syntheticCamera(page);
   await tracking(page, 0.15, true);
   await page.goto("/");
+  await openSettings(page);
   await page.getByLabel("Inspection", { exact: true }).selectOption("hands-free");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
@@ -579,8 +598,7 @@ test("hands-free inspection requires a fresh placement and puzzle changes preser
   const before = await stream();
   await page.getByLabel("Puzzle", { exact: true }).selectOption("222");
   await page.getByRole("button", { name: "New scramble" }).click();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
+  await configure(page);
   const status = page.getByLabel("Timer status");
   await expect(status).toContainText("armed");
   const lift = (value: number) => page.evaluate(n => Reflect.set(window, "releaseFrames", n), value);
@@ -614,9 +632,8 @@ for (const inspection of [false, true]) test("two camera attempts with inspectio
   if (inspection) await page.getByLabel("Inspection", { exact: true }).selectOption("manual");
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Capture flat hands", exact: true }).click();
-  await page.getByRole("button", { name: "Begin solving" }).click();
-  await expect(page.getByText("Recapture flat hands", { exact: true })).toBeVisible();
+  await configure(page);
+  await expect(page.getByText("Reconfigure camera", { exact: true })).toBeVisible();
   await expect(page.getByText("Both sensors active", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Camera timing" }).click();
   await expect(page.getByLabel("Inspection", { exact: true })).toHaveValue(inspection ? "hands-free" : "off");
@@ -702,31 +719,41 @@ test.describe("guided camera workspace", () => {
     await prompt("Set up your camera.");
     await shot("first");
     await page.getByLabel("Inspection", { exact: true }).selectOption("hands-free");
-    await click("Enable camera");
+    await click("Set up camera timing");
     await prompt("Allow camera access.");
     await shot("permission");
     await page.evaluate(() => Reflect.get(window, "cameraTest").resolve(0));
     await prompt("Starting hand tracking");
     await shot("loading");
-    await prompt("Capture flat hands.");
-    await expect(page.getByText("Needs reference", { exact: true })).toHaveCount(2);
+    await expect(button(page, "Position sensors")).toBeEnabled();
     await shot("setup");
-    await click("Set up sensors");
+    await click("Position sensors");
+    await expect(button(page, "Continue")).toBeEnabled();
     await shot("editor");
-    await click("Save sensors");
+    await click("Continue");
+    await expect(button(page, "Capture flat hands")).toBeVisible();
+    await shot("prepare");
     await click("Capture flat hands");
-    await prompt("Get ready");
+    const overlay = page.getByLabel("Setup prompt");
+    await expect(overlay).toContainText("Get ready");
     await shot("countdown");
-    await expect(page.getByRole("button", { name: "Begin solving" })).toBeVisible();
-    await prompt("Lift either hand.");
+    await expect(overlay).toContainText("Capturing");
+    await shot("sampling");
+    await expect(button(page, "Test timing")).toBeVisible();
+    await shot("captured");
+    await click("Test timing");
+    await expect(overlay).toContainText("Lift either hand");
+    await shot("test-lift");
     await lift(1);
-    await prompt("Return both hands flat.");
+    await expect(overlay).toContainText("Return both hands flat");
+    await shot("test-return");
     await lift(0);
-    await prompt("Sensor test complete.");
+    await expect(overlay).toContainText("Timing test passed");
     await shot("rehearsal");
-    await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+    await expect(page.getByText("0 solves", { exact: true })).toBeAttached();
     await pose("hidden");
-    await click("Begin solving");
+    await click("Save and begin solving");
+    await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
     await expect(page.getByText("Hand not visible")).toHaveCount(2);
     await shot("waiting");
     await click("Expand camera");
