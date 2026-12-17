@@ -3,6 +3,7 @@
 import { createPortal } from "react-dom";
 import { Icon } from "../solving/icon";
 import { feedback, HandStatus } from "./hand-status";
+import { SetupGuide, SetupPrompt } from "./setup-guide";
 import { compareReferences } from "../vision/contact";
 import { inProgress } from "../timer/engine";
 import type { TimerSession } from "../timer/session";
@@ -43,19 +44,27 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
   const sourceHeight = dimensions.stream === stream ? dimensions.height : state.settings?.height ?? 0;
   const calibration = useCalibration(stream, sourceWidth, sourceHeight, state.settings?.deviceId ?? "", state.settings?.facingMode ?? "");
   const [polygon, setPolygon] = useState(false);
-  const calibrating = calibration.state.stage !== "idle";
-  useLayoutEffect(() => { timer.editing(calibrating); }, [timer, calibrating]);
+  const [guide, setGuide] = useState(false);
+  const [temporary, setTemporary] = useState(false);
+  const { stage, candidate } = calibration.state;
+  const editing = stage !== "idle";
   const { mode, sensitivity, placement, tolerance, setup } = calibration.state.settings;
   const standard = mode === "standard";
   const saved = calibration.state.saved;
-  const base = setup ?? saved;
+  const base = standard ? setup ?? saved : saved;
   const mismatch = Boolean(stream && base && cameraChanged(base.camera, {
     width: sourceWidth, height: sourceHeight, deviceId: state.settings?.deviceId ?? "", facingMode: state.settings?.facingMode ?? "",
   }));
-  const regions = standard && !calibrating ? base?.regions ?? initialRegions : calibration.state.regions;
+  const regions = !editing ? base?.regions ?? initialRegions : calibration.state.regions;
   const virtual = useMemo(() => ({ regions, sensitivity, placement, tolerance, camera: { width: sourceWidth, height: sourceHeight } }), [regions, sensitivity, placement, tolerance, sourceWidth, sourceHeight]);
-  const precision = calibrating || calibration.state.mismatch ? null : saved;
-  const { snapshot, trial, captureFlat, finishTest, observe: observeContact } = useContact(standard ? virtual : precision, stream, timer);
+  const precision = candidate ?? (editing || calibration.state.mismatch ? null : saved);
+  const invalidProfile = !standard && (!precision || (["left", "right"] as const).some(key =>
+    compareReferences(precision.references.rest[key], precision.references.hover[key], precision.camera.height / precision.camera.width).issue));
+  const { snapshot, trial, act, finishTest, observe: observeContact } = useContact(
+    standard || !precision ? virtual : precision, stream, timer, stage === "flat" || invalidProfile);
+  const verified = !invalidProfile && snapshot?.stage === "verified";
+  const calibrating = editing || (guide && !verified && (state.status === "requesting" || !!stream));
+  useLayoutEffect(() => { timer.editing(calibrating); }, [timer, calibrating]);
   const observeCalibration = calibration.observe;
   const observe = useCallback((frame: HandObservation | null) => {
     observeCalibration(frame);
@@ -63,8 +72,8 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
   }, [observeCalibration, observeContact]);
   const { canvas: overlayRef, processFrame: processTrackingFrame, ...tracking } = useHandTracking(videoRef, stream, mirrored, state.muted, flipped, observe);
 
-  const expanded = calibrating ? calibration.state.expanded : large && Boolean(stream);
-  const setExpanded = calibrating ? calibration.controller.setExpanded : setLarge;
+  const expanded = editing ? calibration.state.expanded : large && Boolean(stream);
+  const setExpanded = editing ? calibration.controller.setExpanded : setLarge;
   useEffect(() => { calibration.controller.setTracking(tracking.enabled && tracking.state?.status === "active"); }, [calibration.controller, tracking.enabled, tracking.state?.status]);
   useEffect(() => {
     if (!expanded) return;
@@ -142,32 +151,44 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
 
   const { timer: clock, inspection, diagnostic } = timer.snapshot();
   const locked = inProgress(clock) || inspection !== null || diagnostic;
-  const invalidProfile = !standard && (!precision || (["left", "right"] as const).some(key =>
-    compareReferences(precision.references.rest[key], precision.references.hover[key], precision.camera.height / precision.camera.width).issue));
-  const test = snapshot?.rehearsal;
   const contact = trackingActive ? snapshot : null;
-  const threshold = clock.phase === "running" || test === "running" ? timer.snapshot().settings.stop : undefined;
+  const threshold = clock.phase === "running" || contact?.test.phase === "running" ? timer.snapshot().settings.stop : undefined;
   const messages = { left: feedback(contact, "left", threshold), right: feedback(contact, "right", threshold) };
   const guidance = requesting ? "Allow camera access." : !active ? state.status === "inactive" ? "Set up your camera." : "Check camera access."
-    : !ready ? "Waiting for video…" : failed ? "Check hand tracking." : !trackingActive ? tracking.enabled ? "Starting hand tracking…" : "Enable hand tracking."
+    : !ready ? "Waiting for video…" : failed ? "Retry hand tracking." : !trackingActive ? tracking.enabled ? "Starting hand tracking…" : "Resume hand tracking."
     : invalidProfile ? "Calibrate Precision or select Standard." : !snapshot ? "Waiting for tracking…"
-    : snapshot.capturing ? snapshot.countdown ? "Get ready · " + snapshot.countdown : "Hold both palms flat."
-    : test ? test === "stopped" ? "Sensor test complete." : test === "running" ? "Return both hands flat."
-      : test === "armed" ? "Lift either hand." : test === "priming" ? "Hold still." : "Place both hands flat."
-    : !snapshot.calibrated ? "Capture flat hands." : "";
+    : verified ? "" : snapshot.warning || (snapshot.calibrated ? "Verify camera timing." : "Complete camera setup.");
   useEffect(() => { onSetup(guidance); }, [guidance, onSetup]);
   function editRegions() {
     if (locked) return;
     setLarge(false);
-    calibration.controller.startStandard(regions);
+    setGuide(true);
+    if (verified) calibration.controller.begin();
     window.scrollTo(0, 0);
   }
-  function enable() {
+  function enable(guided: boolean) {
     setLarge(false);
+    setGuide(guided);
     autoTrack.current = true;
     start(undefined, request);
+    if (guided) window.scrollTo(0, 0);
   }
-  const calibrationControls = <CalibrationControls advanced={advanced} locked={locked} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={editRegions} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} />;
+  function exit() {
+    setGuide(false);
+    setLarge(false);
+    calibration.controller.cancel();
+    if (requesting) stop();
+  }
+  function finish() {
+    const result = finishTest();
+    if (!result) return;
+    setTemporary(!calibration.complete(result));
+    setGuide(false);
+    window.scrollTo(0, 0);
+  }
+  const positioning = stage === "setup" || (stage === "idle" && (invalidProfile || (!standard && !contact?.calibrated)));
+  const connected = ready && trackingActive && !!contact;
+  const calibrationControls = <CalibrationControls advanced={advanced} locked={locked} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={editRegions} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onDelete={calibration.remove} />;
   const toggles = [
     { name: "mirror", label: "Mirror preview", value: mirrored, change: setMirrored },
     { name: "flip", label: "Flip vertically", value: flipped, change: setFlipped },
@@ -189,15 +210,9 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
       <div className={styles.heading}>
         <h2 id="camera-heading" aria-label="Camera workspace"><Icon name="camera"/>Camera</h2>
         <span className={styles.state} data-error={failed} data-live={trackingActive}>{requesting ? "Connecting" : !active ? "Off" : failed ? "Tracking error" : !trackingActive ? tracking.enabled ? "Starting tracking" : "Tracking off" : "Tracking on"}</span>
-        {ready && !calibrating && !expanded && <div className={styles.setupActions}>
-          {standard && !snapshot?.capturing && !test && <button onClick={editRegions} disabled={locked}>Set up sensors</button>}
-          {!standard && !snapshot?.capturing && !test && <button className={invalidProfile ? "primary" : ""} disabled={locked} onClick={calibration.controller.begin}>{saved ? "Recalibrate" : "Calibrate sensors"}</button>}
-          {trackingActive && snapshot && !invalidProfile && (test ?
-            <button className="primary" onClick={finishTest}>Begin solving</button> :
-            <button className={snapshot.calibrated ? "" : "primary"} disabled={locked} onClick={captureFlat}>
-              {snapshot.capturing ? "Cancel flat capture" : snapshot.calibrated ? "Recapture flat hands" : "Capture flat hands"}
-            </button>)}
-        </div>}
+        {calibrating && !expanded && <button onClick={exit}>{requesting ? "Cancel request" : "Exit setup"}</button>}
+        {ready && !calibrating && !expanded && trackingActive && <button className={verified ? "" : "primary"}
+          disabled={locked} onClick={editRegions}>{verified ? "Reconfigure camera" : "Set up camera timing"}</button>}
       </div>
       <div className={styles.previewColumn}>
       <div className={styles.frameSpace}>
@@ -215,9 +230,10 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
           onError={() => { if (stream) failPreview(stream); }}
         />
         <canvas ref={overlayRef} className={styles.overlay} aria-hidden="true" />
-        {ready && (standard || calibrating || saved) && <SensorOverlay messages={calibrating ? undefined : messages} polygon={polygon && standard} reading={calibrating && !standard ? undefined : snapshot?.reading ?? null} regions={regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
+        {ready && (standard || calibrating || saved) && <SensorOverlay messages={stage === "regions" || (editing && stage !== "flat") ? undefined : messages} polygon={polygon && standard} reading={editing && !standard && stage !== "flat" ? undefined : snapshot?.reading ?? null} regions={regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
         <CapturePrompt state={calibration.state} />
       </div>
+      {calibrating && connected && contact && !positioning && (stage === "flat" || stage === "idle") && <SetupPrompt snapshot={contact} hold={cameraHold}/>}
       {!ready && <div className={styles.message}>
         <svg className={styles.framing} width="220" height="110" viewBox="0 0 220 110" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
           <path d="M25 7H6v18m189-18h19v18M6 85v18h19m170 0h19V85"/>
@@ -230,15 +246,10 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
         </svg>
         <h3>{requesting ? "Allow access in your browser" : active ? "Connecting camera" : state.status === "inactive" ? "Time solves with your hands" : "Camera unavailable"}</h3>
         <p>{state.status === "inactive" ? "Frame your cube and both hands. We’ll guide you through the sensor setup." : message}</p>
-        {!active && (requesting ? <button onClick={stop}>Cancel request</button> : <button className="primary" onClick={enable}><Icon name="camera"/>{state.status === "inactive" ? "Enable camera" : "Retry camera"}</button>)}
+        {!active && !calibrating && (requesting ? <button onClick={stop}>Cancel request</button> : <button className="primary" onClick={() => enable(clock.method === "camera")}><Icon name="camera"/>{state.status !== "inactive" ? "Retry camera" : clock.method === "camera" ? "Set up camera timing" : "Enable camera"}</button>)}
         <small><Icon name="lock" size={14}/>Video stays on this device</small>
       </div>}
-      {ready && !calibrating && guidance && <div className={styles.prompt}>
-        {failed ? tracking.state?.message : invalidProfile ? "Precision needs valid resting, hover and release references. Switch to Standard in Settings for quick setup."
-        : snapshot?.capturing ? snapshot.countdown ? "Set one open palm down in each zone · " + snapshot.countdown : "Keep fingers open and both palms flat and still."
-        : test ? test === "stopped" ? "Setup complete. Scramble your cube, then choose Begin solving." : "Practice test · " + guidance + " No solve will be saved."
-        : snapshot?.warning || (trackingActive && snapshot ? "Frame your cube and hands. Adjust zones if needed. Capture starts after 3 seconds." : guidance)}
-      </div>}
+      {ready && !calibrating && guidance && <div className={styles.prompt}>{failed ? tracking.state?.message : guidance}</div>}
       </div>
       <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
       <div className={styles.toolbar}>
@@ -247,19 +258,27 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
         {toggles.map(item => <label key={item.name} className="action" title={item.label}>
           <input aria-label={item.label} type="checkbox" checked={item.value} onChange={event => item.change(event.target.checked)}/><Icon name={item.name}/>
         </label>)}
-        <span>{snapshot?.calibrated ? "Flat reference active" : ready ? standard ? "Standard setup" : "Precision setup" : requesting || active ? "Connecting…" : "Camera is off."}</span>
+        <span>{verified && !calibrating ? temporary ? "Verified for this page only" : "Timing verified" : ready ? standard ? "Standard setup" : "Precision setup" : requesting || active ? "Connecting…" : "Camera is off."}</span>
         {!calibrating && !expanded && <button title="Camera settings" aria-label="Camera settings" onClick={cameraSettings}><Icon name="settings"/></button>}
         <button data-expand disabled={!active} title={expanded ? "Exit expanded view" : "Expand camera"} aria-label={expanded ? "Exit expanded view" : "Expand camera"} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? "close" : "expand"}/></button>
       </div>
       {calibrating && <details className={styles.deviceControls}><summary>Camera &amp; tracking controls</summary>{trackingControls}</details>}
       </div>
-      {calibrating && <div className={styles.calibrationPanel}>{calibrationControls}</div>}
+      {calibrating && <div className={styles.calibrationPanel}>
+        <SetupGuide state={positioning ? "setup" : stage} standard={standard} connected={connected}
+          error={failed ? tracking.state?.message ?? guidance : guidance} snapshot={contact} messages={messages}
+          act={act} begin={() => stage === "setup" ? calibration.controller.next() : calibration.controller.startStandard(regions)}
+          back={() => stage === "idle" ? calibration.controller.begin() : calibration.controller.back()} finish={finish}>
+          {calibrationControls}
+        </SetupGuide>
+      </div>}
       {!calibrating && sensorsPanel && createPortal(calibrationControls, sensorsPanel)}
       {hands && createPortal(<>
         <HandStatus messages={messages}/>
-        {snapshot?.calibrated && snapshot.warning && <small>{snapshot.warning}</small>}
+        {verified && !calibrating && <small>Moved the camera? Reconfigure before timing.</small>}
       </>, hands)}
       {devices && createPortal(<>
+          {!active && !requesting && clock.method === "camera" && <button onClick={() => enable(false)}>Enable camera preview</button>}
           {showDevices && (
             <label className={styles.device}>
               <span>Camera device</span>

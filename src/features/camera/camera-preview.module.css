@@ -83,3 +83,28 @@
   .setupActions { width: 100%; }
   .setupActions button { flex: 1 0 auto; }
 }
+.calibrationPanel { border-left: 1px solid var(--border); padding: 12px 18px; }
+.guide { display: grid; gap: 12px; color: var(--muted); }
+.guide h3, .guide h4 { font-size: 21px; color: var(--foreground); font-weight: 600; letter-spacing: -.025em; }
+.guide ol { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.guide [aria-current=step], .step { color: var(--accent); font-weight: 600; }
+.guide [data-done=true], .results { color: var(--ready); }
+.guide [role=alert] { color: var(--error); }
+.guide .hands > div { background: var(--control); padding: 8px; }
+.guide button { min-height: 40px; }
+.guide label { flex-wrap: wrap; }
+.guide .results { display: grid; gap: 4px; }
+.prompt[data-stage] { display: grid; font-size: clamp(20px, 3.1cqw, 42px); padding: 12px 24px; }
+.prompt[data-stage=countdown] { font-size: clamp(30px, 6cqw, 72px); }
+.prompt[data-stage=passed], .prompt[data-stage=captured] { color: var(--ready); }
+.prompt[data-stage=failure] { color: var(--error); }
+.prompt progress { width: 100%; height: 14px; accent-color: var(--warning); }
+@media (max-width: 60rem) {
+  .calibrating .previewColumn { min-height: min(54svh, 72vw + 94px); }
+  .calibrationPanel { border-left: none; }
+}
+@media (max-height: 780px) {
+  .guide { gap: 8px; font-size: 14px; }
+  .guide ol { padding-bottom: 8px; }
+  .guide button { min-height: 36px; }
+}
