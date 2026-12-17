@@ -1,9 +1,11 @@
+import { openSettings } from "./support/settings";
 import { expect, test } from "@playwright/test";
 
 test("space controls two solves without media access, repeats or double completion", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Keyboard timing" }).click();
   const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("Hold Space to prime.");
   await page.keyboard.press("Space");
   await expect(status).toContainText("idle");
   for (const count of [1, 2]) {
@@ -28,8 +30,10 @@ test("space controls two solves without media access, repeats or double completi
 
 test("controls keep Space, lost focus and cancellation cannot save a result", async ({ page }) => {
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("button", { name: "Keyboard timing" }).click();
   const status = page.getByRole("status", { name: "Timer status" });
+  await expect(status).toContainText("Hold Space to prime.");
   await page.getByLabel("Detection mode").focus();
   await page.keyboard.down("Space");
   await expect(status).toContainText("idle");
@@ -55,6 +59,7 @@ test("independent durations persist and reset, invalid values fall back", async 
   await page.goto("/");
   await page.evaluate(() => localStorage.setItem("cuber_vision.timer.holds", '{"camera":-1,"keyboard":750}'));
   await page.reload();
+  await openSettings(page);
   await page.getByText(/Priming duration ·/).click();
   const camera = page.getByLabel("Camera priming duration");
   const keyboard = page.getByLabel("Keyboard priming duration");
@@ -63,6 +68,7 @@ test("independent durations persist and reset, invalid values fall back", async 
   await camera.selectOption("2000");
   await keyboard.selectOption("3000");
   await page.reload();
+  await openSettings(page);
   await page.getByText(/Priming duration · 2000/).click();
   await expect(keyboard).toHaveValue("3000");
   await page.getByText("Reset durations").click();
@@ -87,6 +93,7 @@ test("keyboard split persists, resets and disappears on mobile", async ({ page }
 test("storage denial leaves configurable session defaults usable", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new Error("Unavailable"); } }));
   await page.goto("/");
+  await openSettings(page);
   await page.getByText(/Priming duration · 1000/).click();
   const keyboard = page.getByLabel("Keyboard priming duration");
   await expect(keyboard).toHaveValue("500");
@@ -94,4 +101,59 @@ test("storage denial leaves configurable session defaults usable", async ({ page
   await expect(keyboard).toHaveValue("750");
   await page.getByRole("separator", { name: "Timer and camera split" }).press("End");
   await expect(page.getByRole("separator", { name: "Timer and camera split" })).toHaveAttribute("aria-valuenow", "48");
+});
+
+for (const inspection of [false, true]) test("keyboard guide and two complete attempts with inspection " + inspection, async ({ page }) => {
+  await page.goto("/");
+  const status = page.getByLabel("Timer status");
+  const keyboard = page.getByRole("button", { name: "Keyboard timing" });
+  await keyboard.click();
+  if (inspection) await page.getByLabel("Inspection", { exact: true }).selectOption("manual");
+  await page.getByText("How to use").click();
+  const guide = page.getByRole("dialog", { name: "How to use" });
+  await expect(guide).toContainText("release Space to start");
+  await expect(guide).toContainText("Press Space to stop");
+  if (inspection) await expect(guide).toContainText("Tap and release Space to inspect");
+  else await expect(guide).not.toContainText("inspect");
+  await page.getByRole("button", { name: "Got it" }).click();
+  await keyboard.click();
+  for (const count of [1, 2]) {
+    if (inspection) {
+      await page.keyboard.press("Space");
+      await expect(status).toContainText("Inspection · idle");
+      await page.keyboard.press("Space");
+      await expect(status).toContainText("Inspection · idle");
+    }
+    await page.keyboard.down("Space");
+    await expect(status).toContainText(inspection ? "Inspection · armed" : "armed");
+    await page.keyboard.up("Space");
+    await expect(status).toContainText("running");
+    await page.keyboard.press("Space");
+    await expect(status).toContainText("Solve completed");
+    await expect(page.getByText(count === 1 ? "1 solve" : "2 solves", { exact: true })).toBeVisible();
+  }
+});
+
+test("keyboard timing waits for notation and ignores Space in Settings", async ({ page }) => {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/scramble.worker.js", async route => {
+    await pending;
+    await route.fulfill({ contentType: "text/javascript", body: 'onmessage = () => postMessage("R U")' });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Keyboard timing" }).click();
+  const status = page.getByLabel("Timer status");
+  await expect(status).toContainText("Preparing next scramble");
+  await page.keyboard.down("Space");
+  release();
+  await expect(page.locator("[data-scramble]")).toHaveText("R U");
+  await page.keyboard.up("Space");
+  await expect(status).toContainText("Hold Space to prime.");
+  await openSettings(page);
+  await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeFocused();
+  await page.keyboard.down("Space");
+  await expect(status).toContainText("idle");
+  await page.keyboard.up("Space");
+  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
 });

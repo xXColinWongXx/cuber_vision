@@ -1,3 +1,4 @@
+import { openSettings } from "./support/settings";
 import { expect, test, type Page } from "@playwright/test";
 
 import { syntheticCamera, type CameraTestWindow } from "./support/synthetic-camera";
@@ -12,6 +13,7 @@ test("explicit activation renders synthetic video and actual negotiated settings
   page.on("request", (request) => { if (new URL(request.url()).origin !== "http://127.0.0.1:3100") external.push(request.url()); });
   await syntheticCamera(page);
   await page.goto("/");
+  await openSettings(page);
   expect((await mockState(page)).calls).toEqual([]);
   const viewport = page.locator("video").locator("..");
   await page.getByRole("button", { name: "Enable camera" }).click();
@@ -59,6 +61,7 @@ test("cancel abandons a permission request and stops the late stream", async ({ 
 test("switches devices and handles track termination", async ({ page }) => {
   await syntheticCamera(page);
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.locator("video")).toBeVisible();
   await page.getByRole("combobox", { name: "Camera device" }).selectOption("camera-b");
@@ -104,6 +107,7 @@ test("playback-time fallback renders preview on a narrow viewport", async ({ pag
   await page.setViewportSize({ width: 320, height: 900 });
   await syntheticCamera(page, { fallback: true });
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
   await expect(page.locator("video")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Camera device" })).toBeVisible();
@@ -171,6 +175,7 @@ for (const [width, height] of [[1280, 720], [640, 480], [480, 640]]) {
 test("requesting more resolution is opt-in and negotiated values remain independent", async ({ page }) => {
   await syntheticCamera(page);
   await page.goto("/");
+  await openSettings(page);
   await page.getByLabel("Camera request").selectOption("1080p · 30 fps");
   expect((await mockState(page)).calls).toHaveLength(0);
   await page.getByRole("button", { name: "Enable camera" }).click();

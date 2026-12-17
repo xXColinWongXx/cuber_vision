@@ -21,7 +21,7 @@ test("local browser generation and 2D diagrams for each event", async ({ page })
       await expect(page.locator("[data-scramble]")).toHaveText(/\S/);
       await diagram.click();
       await expect(page.locator("twisty-player svg").first()).toBeVisible();
-      await page.getByText("Hide diagram", { exact: true }).click();
+      await page.getByRole("button", { name: "Hide diagram" }).click();
     });
   }
   expect(errors).toEqual([]);

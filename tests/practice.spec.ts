@@ -193,17 +193,91 @@ test("explicit camera inspection discards lost tracking and expires on a fresh d
   function step(t: number) {
     timer.observe(detector.observe(calibrationObservation(t, t), t + 5, flatReference), t, t + 5, 0.75);
   }
-  for (let t = 50; t <= 2000; t += 50) step(t);
+  step(50);
   expect(timer.snapshot().timer.phase).toBe("idle");
-  timer.inspect(2000);
+  timer.inspect(50);
+  for (let t = 100; t <= 2000; t += 50) step(t);
+  expect(timer.snapshot().inspection).toBe(50);
+  expect(timer.snapshot().timer.phase).toBe("armed");
   expect(practice.snapshot().locked).toBe(true);
   timer.cameraLost("Tracking stopped");
   expect(practice.snapshot().locked).toBe(false);
   expect(solves()).toHaveLength(0);
   timer.reset();
+  detector.reset();
   step(2050);
   timer.inspect(2050);
   for (let t = 2100; t <= 19050; t += 50) step(t);
   expect(solves()).toHaveLength(1);
   expect(solves()[0]).toMatchObject({ penalty: "DNF", method: "camera", rawMs: null });
+});
+
+async function cameraPractice(practice = createPractice(async () => "R U")) {
+  const solves = () => practice.snapshot().active.solves;
+  await practice.prepare();
+  let time = 0;
+  const timer = createTimerSession(() => time, practice);
+  const detector = createContactClassifier({ regions: initialRegions, camera: { width: 640, height: 480 }, sensitivity: "balanced" });
+  function frames(count: number, shift = 0) {
+    for (let i = 0; i < count; i++) {
+      time += 50;
+      const observation = calibrationObservation(time, time, shift);
+      timer.observe(detector.observe(observation, time + 5, flatReference), time, time + 5, 0.75);
+      timer.tick(time + 5);
+    }
+    return timer.snapshot();
+  }
+  return { timer, solves, frames };
+}
+
+test("fresh stable frames after keyboard mode start a full camera hold without a forced release", async () => {
+  const { frames, timer } = await cameraPractice();
+  timer.select("keyboard");
+  frames(30);
+  timer.select("camera");
+  expect(frames(1).timer.phase).toBe("priming");
+  expect(frames(19).timer.phase).toBe("priming");
+  expect(frames(1).timer.phase).toBe("armed");
+  expect(frames(1, 0.03).timer.phase).toBe("running");
+});
+
+test("a small inspection reach held inside the regions cannot arm or start the solve", async () => {
+  const { frames, timer, solves } = await cameraPractice();
+  timer.inspectionMode("hands-free");
+  expect(frames(30).timer.phase).toBe("armed");
+  const first = frames(2, 0.012);
+  expect(first.inspection).toBe(1550);
+  expect(frames(35, 0.012).timer.phase).toBe("idle");
+  expect(frames(12).timer.phase).toBe("priming");
+  expect(frames(20).timer.phase).toBe("armed");
+  expect(timer.snapshot().inspection).toBe(first.inspection);
+  expect(frames(2, 0.012).timer.phase).toBe("running");
+  expect(frames(2).timer.phase).toBe("stopped");
+  expect(solves()).toHaveLength(1);
+});
+
+test("camera waits for the current scramble and preserves its baseline across next generation", async () => {
+  const pending: ((text: string) => void)[] = [];
+  const practice = createPractice(() => new Promise(resolve => pending.push(resolve)));
+  const initial = practice.prepare();
+  const { frames, timer, solves } = await cameraPractice(practice);
+  expect(frames(32).timer.phase).toBe("idle");
+  expect(timer.diagnostics().rejected).toBe("Waiting for scramble");
+  pending.shift()!("R U");
+  await initial;
+  expect(frames(1).timer.phase).toBe("priming");
+  const id = timer.diagnostics().attempt;
+  expect(id).toBeTruthy();
+  expect(frames(20).timer.phase).toBe("armed");
+  const base = timer.diagnostics().motion?.left.base;
+  pending.shift()!("F D");
+  await Promise.resolve();
+  expect(frames(3).timer.phase).toBe("armed");
+  expect(timer.diagnostics().motion?.left.base).toBe(base);
+  expect(frames(1, 0.03).timer.phase).toBe("running");
+  expect(frames(40).timer.phase).toBe("stopped");
+  expect(solves()).toHaveLength(1);
+  expect(solves()[0]).toMatchObject({ id, scramble: "R U", inspectionMs: null });
+  expect(practice.snapshot().current?.text).toBe("F D");
+  expect(timer.diagnostics().attempt).toBeUndefined();
 });
