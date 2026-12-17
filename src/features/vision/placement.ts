@@ -66,19 +66,25 @@ export function openHand(p: Pick<Placement, "extended" | "curls">) {
     p.curls.every(n => Number.isFinite(n) && n >= 0 && n <= 120);
 }
 
+export function sensorIssue(sample: Sample, time: number, threshold?: number) {
+  const { placement: p, feature, fresh, observedAtMs, reason } = sample;
+  if (!fresh || observedAtMs !== time) return "stale observation";
+  if (!feature || !p) return feature ? "invalid 3D hand or handedness" : reason || "no assigned palm";
+  if (!p.inside) return "centroid outside sensor";
+  if (!(feature.area >= Math.max(minimumArea, threshold ?? sample.motion?.entry ?? minimumArea) && feature.area <= 1)) return "insufficient palm area";
+  if (!p.assigned || !Number.isInteger(p.id) || !["Left", "Right"].includes(p.label)) return "ambiguous assignment";
+  if (!openHand(p)) return "curled or folded fingers";
+  if (p.deviation === null) return "Capture flat hands";
+  if (!p.matched) return "hand differs from reference";
+  if (!(p.deviation >= 0 && p.deviation <= tiltLimit)) return "palm tilted or inverted";
+  return "";
+}
+
 export function placementIssue(pair: Record<Sensor, Sample>, time: number, now: number, threshold?: number) {
   if (!Number.isFinite(time) || !(now >= time && now - time <= 250)) return "Stale observation";
   for (const key of sensors) {
-    const { placement: p, feature, fresh, observedAtMs, reason } = pair[key];
-    if (!fresh || observedAtMs !== time) return key + " stale observation";
-    if (!feature || !p) return key + " " + (feature ? "invalid 3D hand or handedness" : reason || "no assigned palm");
-    if (!p.inside) return key + " centroid outside sensor";
-    if (!(feature.area >= Math.max(minimumArea, threshold ?? pair[key].motion?.entry ?? minimumArea) && feature.area <= 1)) return key + " insufficient palm area";
-    if (!p.assigned || !Number.isInteger(p.id) || !["Left", "Right"].includes(p.label)) return key + " ambiguous assignment";
-    if (!openHand(p)) return key + " curled or folded fingers";
-    if (p.deviation === null) return "Capture flat hands";
-    if (!p.matched) return key + " hand differs from reference";
-    if (!(p.deviation >= 0 && p.deviation <= tiltLimit)) return key + " palm tilted or inverted";
+    const reason = sensorIssue(pair[key], time, threshold);
+    if (reason) return reason === "Capture flat hands" ? reason : key + " " + reason;
   }
   const left = pair.left.placement!, right = pair.right.placement!;
   return left.id === right.id || left.label === right.label ? "Distinct hands required" : "";
