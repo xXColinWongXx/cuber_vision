@@ -1,7 +1,7 @@
 import { openSettings } from "./support/settings";
 import { expect, test, type Page } from "@playwright/test";
 import { syntheticCamera } from "./support/synthetic-camera";
-import { calibrationObservation, contactProfile } from "./support/calibration-observations";
+import { calibrationObservation, contactProfile, flatReference } from "./support/calibration-observations";
 
 async function tracking(page: Page, reach = 0.1, immediate = false, delay = 0) {
   const hands = calibrationObservation(1, 100).hands;
@@ -13,7 +13,7 @@ async function tracking(page: Page, reach = 0.1, immediate = false, delay = 0) {
         data.bitmap.close();
         const hands = ${JSON.stringify(hands)};
         if (data.releaseFrame) movementStart ??= data.timestampMs;
-        const shift = data.releaseFrame ? ${immediate} ? ${reach} : Math.min(${reach}, (data.timestampMs - movementStart) * 0.00025) : 0;
+        const shift = data.pose === "hover" ? 0.06 : data.releaseFrame ? ${immediate} ? ${reach} : Math.min(${reach}, (data.timestampMs - movementStart) * 0.00025) : 0;
         for (const hand of hands) for (const point of hand.landmarks) point.y -= shift;
         if (data.pose === "hidden") hands.length = 0;
         if (data.pose === "same") hands[1].landmarks = hands[0].landmarks;
@@ -64,7 +64,7 @@ async function configure(page: Page, hide = false) {
   await verify(page, hide);
 }
 
-async function setup(page: Page, dimensions: { width?: number; height?: number } = {}) {
+async function setup(page: Page, dimensions: { width?: number; height?: number } = {}, existing = false) {
   await syntheticCamera(page, dimensions);
   await tracking(page);
   await page.goto("/");
@@ -74,6 +74,10 @@ async function setup(page: Page, dimensions: { width?: number; height?: number }
   await expect(page.getByText("Tracking on", { exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Tracking status" })).toHaveText("Hand tracking active.");
   await button(page, "Set up camera timing").click();
+  if (existing) {
+    await expect(button(page, "Capture flat hands")).toBeVisible();
+    await button(page, "Back").click();
+  }
   await button(page, "Position sensors").click();
 }
 
@@ -113,7 +117,7 @@ test("overlapping Precision references preserve prior summaries across reload, r
   await page.addInitScript(profile => {
     if (!localStorage.getItem("cuber_vision.calibration.v1")) localStorage.setItem("cuber_vision.calibration.v1", JSON.stringify(profile));
   }, contactProfile());
-  await setup(page);
+  await setup(page, {}, true);
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByLabel("Capture duration").selectOption("1500");
   await page.getByLabel("Preparation delay").selectOption("3000");
@@ -808,4 +812,167 @@ test.describe("guided camera workspace", () => {
     await click("Turn camera off");
     await shot("disabled");
   });
+});
+
+test.describe("setup recovery", () => {
+  test.use({ deviceScaleFactor: 0.5 });
+
+  test("geometry, back navigation, failed capture, rejected lift and rejected return preserve the last verified setup", async ({ page }) => {
+    test.setTimeout(75000);
+    await syntheticCamera(page, { width: 1280, height: 720 });
+    await tracking(page, 0.15, true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto("/");
+    const shot = (name: string) => page.screenshot({ path: `.local/validation/workspace/${name}.png`, fullPage: true });
+    const click = (name: string) => button(page, name).click();
+    const pose = (value: string) => page.evaluate(p => Reflect.set(window, "pose", p), value);
+    const lift = (value: number) => page.evaluate(n => Reflect.set(window, "releaseFrames", n), value);
+    const stored = () => page.evaluate(() => [localStorage.getItem("cuber_vision.flat.v1"), localStorage.getItem("cuber_vision.sensors.v1")]);
+    await click("Set up camera timing");
+    await configure(page, true);
+    const original = await stored();
+    expect(JSON.parse(original[0]!)).toMatchObject({ verified: true });
+    await click("Reconfigure camera");
+    await pose("");
+    await click("Position sensors");
+    await page.getByText("Numeric sensor editing").click();
+    const width = page.getByLabel("left sensor width percent");
+    await width.fill("65");
+    await expect(width).toHaveValue("32");
+    await expect(button(page, "Continue")).toBeDisabled();
+    await width.fill("12");
+    await expect(page.locator("#camera-panel").getByText("Move inside sensor").first()).toBeVisible();
+    await expect(button(page, "Continue")).toBeDisabled();
+    await width.fill("30");
+    await click("Continue");
+    await click("Back");
+    await expect(button(page, "Continue")).toBeEnabled();
+    await click("Continue");
+    await pose("hidden");
+    await click("Capture flat hands");
+    const overlay = page.getByLabel("Setup prompt");
+    await expect(overlay).toContainText("Waiting for both palms");
+    await shot("missing");
+    await expect(button(page, "Retry capture")).toBeVisible({ timeout: 18000 });
+    await expect(page.locator("#camera-panel").getByRole("alert")).toContainText("visible");
+    await shot("failed-capture");
+    expect(await stored()).toEqual(original);
+    await click("Retry capture");
+    await expect(overlay).toContainText("Get ready");
+    await shot("retry");
+    await pose("");
+    await click("Test timing");
+    await expect(overlay).toContainText("Lift either hand");
+    await pose("hidden");
+    await expect(button(page, "Retry test")).toBeVisible();
+    await shot("failed-start");
+    await pose("");
+    await click("Retry test");
+    await expect(overlay).toContainText("Lift either hand");
+    await lift(1);
+    await expect(overlay).toContainText("Return both hands");
+    await pose("tilt");
+    await lift(0);
+    await expect(page.locator("#camera-panel").getByText("Flatten palm", { exact: true }).first()).toBeVisible();
+    await expect(button(page, "Retry test")).toBeVisible({ timeout: 18000 });
+    await expect(page.locator("#camera-panel").getByRole("alert")).toContainText("Flatten");
+    await shot("failed-stop");
+    expect(await stored()).toEqual(original);
+    await click("Exit setup");
+    await expect(page.getByText("Timing verified")).toBeVisible();
+    await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => Reflect.get(window, "workerCount"))).toBe(1);
+  });
+
+  test("an older compatible reference requires just a timing test and geometry changes invalidate it", async ({ page }) => {
+    await syntheticCamera(page);
+    await tracking(page, 0.15, true);
+    await page.goto("/");
+    await page.evaluate(({ camera, reference }) => localStorage.setItem("cuber_vision.flat.v1", JSON.stringify({ camera, reference })),
+      { camera: contactProfile().camera, reference: flatReference });
+    await button(page, "Set up camera timing").click();
+    await expect(button(page, "Test timing")).toBeVisible();
+    await expect(button(page, "Save and begin solving")).toHaveCount(0);
+    await button(page, "Test timing").click();
+    await expect(page.getByLabel("Setup prompt")).toContainText("Lift either hand");
+    await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+    await expect(page.getByLabel("Setup prompt")).toContainText("Return both hands");
+    await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+    await button(page, "Save and begin solving").click();
+    await expect(page.getByText("Timing verified")).toBeVisible();
+    await page.evaluate(() => {
+      const settings = JSON.parse(localStorage.getItem("cuber_vision.sensors.v1")!);
+      settings.setup.regions.left.x = 0.1;
+      localStorage.setItem("cuber_vision.sensors.v1", JSON.stringify(settings));
+    });
+    await page.reload();
+    await button(page, "Set up camera timing").click();
+    await expect(page.getByText(/Sensor placement or calibration changed/).last()).toBeVisible();
+    await expect(button(page, "Position sensors")).toBeEnabled();
+    await expect(button(page, "Test timing")).toHaveCount(0);
+  });
+
+  for (const [width, height] of [[1280, 720], [1440, 900], [1920, 1080], [390, 844], [320, 800]]) {
+    test(`guided stages fit at ${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await syntheticCamera(page, { width: 1280, height: 720 });
+      await tracking(page, 0.15, true);
+      await page.goto("/");
+      await button(page, "Set up camera timing").click();
+      for (const name of ["Position sensors", "Continue", "Capture flat hands", "Test timing", "Save and begin solving"]) {
+        if (name === "Save and begin solving") {
+          await expect(page.getByLabel("Setup prompt")).toContainText("Lift either hand");
+          await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+          await expect(page.getByLabel("Setup prompt")).toContainText("Return both hands");
+          await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+        }
+        const action = button(page, name);
+        await expect(action).toBeEnabled();
+        await expect(page.getByLabel("Setup progress")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        if (width > 960) {
+          await expect(action).toBeInViewport({ ratio: 1 });
+          await expect(page.locator("video")).toBeInViewport({ ratio: 1 });
+          expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(height);
+        }
+        await page.screenshot({ path: `.local/validation/workspace/${width}-${name}.png`, fullPage: true });
+        await action.click();
+      }
+      await expect(page.getByLabel("Timer status")).toContainText("armed");
+      await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+    });
+  }
+});
+
+test("Precision validates rest, hover and release before saving a verified setup", async ({ page }) => {
+  test.setTimeout(60000);
+  await setup(page);
+  await button(page, "Continue").click();
+  await page.getByLabel("Capture duration").selectOption("1500");
+  await page.getByLabel("Preparation delay").selectOption("3000");
+  for (const kind of ["rest", "hover", "release"]) {
+    await page.evaluate(k => Reflect.set(window, "pose", k), kind);
+    await button(page, "Capture reference").click();
+    const overlay = page.getByLabel("Camera capture prompt");
+    if (kind === "release") {
+      await expect(overlay).toContainText("MOVE NOW", { timeout: 8000 });
+      await page.screenshot({ path: ".local/validation/workspace/move.png" });
+      await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+    }
+    await expect(overlay).toContainText("Reference captured", { timeout: 10000 });
+    await button(page, "Continue").click();
+  }
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await button(page, "Continue to flat hands").click();
+  await expect(page.evaluate(() => localStorage.getItem("cuber_vision.calibration.v1"))).resolves.toBeNull();
+  await verify(page);
+  await expect(page.getByLabel("Timer status")).toContainText("armed");
+  const raw = await page.evaluate(() => localStorage.getItem("cuber_vision.calibration.v1"));
+  expect(raw).toBeTruthy();
+  expect(raw).not.toContain("landmarks");
+  expect(raw).not.toContain("anchors");
+  await page.reload();
+  await button(page, "Set up camera timing").click();
+  await expect(page.getByLabel("Timer status")).toContainText("armed");
+  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
 });

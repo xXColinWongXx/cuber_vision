@@ -195,3 +195,13 @@ test("blank synthetic video exports real worker timestamps and bounded measureme
     browser: page.context().browser()?.version(), samples: observations.length, deliveries: trial.deliveries?.length, metrics,
   }, null, 2));
 });
+
+test("guided setup recovers a failed model without reopening the camera", async ({ page }) => {
+  await syntheticCamera(page);
+  await mockWorker(page, { failFirst: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
+  await expect(page.getByText("Model load failed. Retry tracking.", { exact: true }).last()).toBeVisible();
+  await page.getByRole("button", { name: "Try tracking again" }).click();
+  await expect(page.getByRole("button", { name: "Position sensors" })).toBeEnabled();
+});
