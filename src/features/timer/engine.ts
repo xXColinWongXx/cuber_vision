@@ -71,7 +71,7 @@ export function keyboard(timer: Timer, action: "down" | "up" | "hold", time: num
     ? start(timer, time, time, null) : initialTimer("keyboard");
 }
 
-function valid(item: Reading, time: number) {
+export function confirmedReading(item: Reading, time: number) {
   const { evidenceAtMs: onset, confirmedAtMs: confirmation } = item;
   return item.fresh && item.observedAtMs === time && item.raw === item.stable && onset !== null && confirmation !== null &&
     onset >= 0 && onset <= confirmation && confirmation <= time;
@@ -81,13 +81,14 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
   if (timer.method !== "camera" || timer.phase === "interrupted") return timer;
   if (timer.detection && timer.detection !== mode && inProgress(timer)) return interrupt(timer, "Detection mode changed");
   const fresh = Number.isFinite(time) && now >= time && now - time <= maxAge;
-  const known = (key: Sensor) => fresh && valid(pair[key], time);
+  const known = (key: Sensor) => fresh && confirmedReading(pair[key], time);
   const active = (key: Sensor) => known(key) && pair[key].stable === (mode === "standard" ? "active" : "contact");
   const released = (key: Sensor) => known(key) && pair[key].stable === "released";
   const issue = placementIssue(pair, time, now, timer.phase === "running" ? settings.stop : undefined);
   evaluated?.(issue);
   const both = !issue && sensors.every(active);
-  const readiness = issue || pair.left.stable + " / " + pair.right.stable;
+  const waiting = sensors.find(key => !active(key));
+  const readiness = issue || (waiting ? waiting + " " + (pair[waiting].reason || "awaiting stable placement") : "Both hands ready");
   const current = timer.readiness === readiness && timer.detection === mode ? timer : { ...timer, readiness, detection: mode };
   if (timer.blocked) {
     const lifted = (key: Sensor) => {
@@ -99,19 +100,21 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
       (sensors.some(lifted) || sensors.every(key => timer.motion ? !pair[key].feature : pair[key].raw === "unknown"));
     return cleared ? { ...current, blocked: false, since: time } : current;
   }
-  if (timer.motion && (timer.phase === "armed" || timer.phase === "running")) {
+  const returning = timer.phase === "idle" && timer.motion !== undefined;
+  if (timer.motion && (returning || timer.phase === "armed" || timer.phase === "running")) {
     if (time <= timer.motion.time) return timer;
     const running = timer.phase === "running";
     const feature = (key: Sensor) => fresh && pair[key].fresh && pair[key].observedAtMs === time ? pair[key].feature : undefined;
     const left = feature("left"), right = feature("right");
     const missing = (key: Sensor) => !fresh || pair[key].observedAtMs !== time ? "Stale observation" : pair[key].reason ?? "No assigned palm";
-    const event = detect(timer.motion, { left, right }, time, aspect, settings, running, missing);
-    if (running && issue) {
+    const event = detect(timer.motion, { left, right }, time, aspect, settings, running || returning, missing);
+    if ((running || returning) && issue) {
       event.motion.arrival = null;
       event.motion.rejection = issue;
       return { ...current, motion: event.motion };
     }
     const updated = { ...current, motion: event.motion };
+    if (returning) return both && event.onset !== null ? prime(current, time) : updated;
     if (running) return event.onset === null ? updated : stop(updated, event.onset, time);
     if (event.departed && event.onset !== null) return start(updated, event.onset, time, event.departed);
     if (sensors.some(key => event.motion[key].candidate !== null && timer.motion?.[key].candidate === null)) return updated;
