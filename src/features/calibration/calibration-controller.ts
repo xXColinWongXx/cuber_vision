@@ -69,7 +69,7 @@ export function createCalibrationController(now = () => performance.now()) {
     },
     setExpanded(expanded: boolean) { if (state.stage !== "idle") publish({ expanded }); },
     settings(settings: SensorSettings, settingsMessage = "") { publish({ settings, settingsMessage }); },
-    startStandard(regions: Regions) {
+    startRegions(regions: Regions) {
       if (state.stage === "idle") publish({ stage: "regions", regions, message: "", settingsMessage: "", capturePhase: "idle" });
     },
     flat(candidate?: CalibrationProfile) {

@@ -8,7 +8,7 @@ import { cameraChanged, type CameraConfiguration, type CalibrationProfile } from
 
 type Reading = Record<Sensor, ContactObservation>;
 export type SetupStage = "position" | "capture" | "countdown" | "waiting" | "sampling" | "captured" | "verify" | "testing" | "passed" | "verified" | "failure";
-export type SetupAction = "capture" | "cancel" | "verify" | "retry" | "recapture";
+export type SetupAction = "capture" | "cancel" | "verify" | "recapture";
 export type VerifiedSetup = { camera: CameraConfiguration; regions: Regions; reference: Reference; profile: string; verified: true };
 export const flatKey = "cuber_vision.flat.v1";
 
@@ -31,12 +31,13 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
   const profile = precision?.createdAt ?? "standard";
   const key = precision ? flatKey + ".precision" : flatKey;
   let reference: Reference | undefined;
-  let stage: SetupStage = draft ? "capture" : "position";
+  let stage: SetupStage = draft || precision ? "capture" : "position";
   let warning = "";
   if (!draft) {
     try {
-      const data = memory ?? JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(flatKey) ?? "null");
-      if (data?.reference && compatible(data.reference)) {
+      const data = memory?.profile === profile && !cameraChanged(memory.camera, config) ? memory
+        : JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(flatKey) ?? "null");
+      if (data?.reference && compatible(data.reference) && (!precision || data.profile !== "standard")) {
         if (cameraChanged(data.camera, config)) warning = "Camera changed. Check framing, sensors and flat hands again.";
         else if (data.regions && (JSON.stringify(data.regions) !== JSON.stringify(regions) || data.profile !== profile))
           warning = "Sensor placement or calibration changed. Repeat setup.";
@@ -47,7 +48,7 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
       }
     } catch { warning = "Saved setup unavailable. Check your camera and hands again."; }
   }
-  const sampler = createFlatReference(config);
+  const sampler = createFlatReference();
   let fit = false, visible = false;
   let deadline = 0, last = 0, since = 0;
   let test = initialTimer();
@@ -58,7 +59,9 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     sampler.reset();
   }
   function action(value: SetupAction, now: number) {
-    if (stage === "verified") return;
+    if (stage === "verified" || stage === "position") return;
+    if (value === "verify" && !["verify", "captured", "failure"].includes(stage)) return;
+    if (value === "capture" && stage !== "capture" && stage !== "failure") return;
     error = "";
     since = now;
     if (value === "verify" && reference) {
@@ -93,13 +96,16 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     if (time < since) return;
     if (!discontinuity && now >= time && now - time <= maxAge) {
       visible ||= twoHands;
-      fit ||= sensors.every(side => {
+      fit ||= pair.left.placement?.id !== pair.right.placement?.id && pair.left.placement?.label !== pair.right.placement?.label && sensors.every(side => {
         const issue = sensorIssue(pair[side], time);
         return !issue || issue === "Capture flat hands" || issue === "hand differs from reference" || issue === "palm tilted or inverted";
       });
     }
     if (stage === "waiting" || stage === "sampling") {
-      if (sampler.add(pair, time)) {
+      if (discontinuity || time > now || now - time > maxAge) {
+        sampler.reset("Tracking paused. Hold still while tracking resumes.");
+        stage = "waiting";
+      } else if (sampler.add(pair, time)) {
         reference = sampler.read();
         stage = "captured";
       } else stage = sampler.status().count ? "sampling" : "waiting";
@@ -129,5 +135,5 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     visible = fit = false;
     if (["countdown", "waiting", "sampling", "testing"].includes(stage)) fail("Tracking stopped. Resume tracking and retry.");
   }
-  return { snapshot, action, observe, tick, interrupt, result, complete() { if (result()) stage = "verified"; }, reference: () => reference };
+  return { snapshot, action, observe, tick, interrupt, result, verified: () => stage === "verified", complete() { if (result()) stage = "verified"; }, reference: () => reference };
 }

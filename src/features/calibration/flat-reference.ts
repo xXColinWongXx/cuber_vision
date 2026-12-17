@@ -1,7 +1,6 @@
 import { degrees, minimumArea, openHand, type Flat, type Reference } from "../vision/placement";
 import type { ContactObservation } from "../vision/contact";
 import { sensors, type Sensor } from "./geometry";
-import type { CameraConfiguration } from "./profile";
 
 function valid(flat: Flat) {
   return flat && ["Left", "Right"].includes(flat.label) && Array.isArray(flat.normal) &&
@@ -12,7 +11,7 @@ export function compatible({ left, right }: Reference) {
   return valid(left) && valid(right) && left.label !== right.label && degrees(left.normal, right.normal) >= 145;
 }
 
-export function createFlatReference(camera: CameraConfiguration) {
+export function createFlatReference() {
   let saved: Reference | undefined;
   let start = 0, previous = 0, count = 0;
   let mean: Reference | undefined;
@@ -50,6 +49,6 @@ export function createFlatReference(camera: CameraConfiguration) {
     reset();
     return true;
   }
-  return { add, reset, read: () => saved, camera,
+  return { add, reset, read: () => saved,
     status: () => ({ count, reason, progress: count ? Math.min(1, count / 5, (previous - start) / 500) : 0 }) };
 }
