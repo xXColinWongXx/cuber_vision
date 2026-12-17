@@ -1,5 +1,9 @@
 "use client";
 
+import { createPortal } from "react-dom";
+import { Icon } from "../solving/icon";
+import { feedback, HandStatus } from "./hand-status";
+import { compareReferences } from "../vision/contact";
 import { inProgress } from "../timer/engine";
 import type { TimerSession } from "../timer/session";
 import { useContact } from "../vision/use-contact";
@@ -19,8 +23,15 @@ import { requests, type RequestMode } from "./camera-controller";
 import { useCamera } from "./use-camera";
 import styles from "./camera-preview.module.css";
 
-export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; cameraHold: number }) {
+type Props = {
+  timer: TimerSession; cameraHold: number; hands: HTMLDivElement | null; devices: HTMLDivElement | null;
+  sensorsPanel: HTMLDivElement | null; advanced: HTMLDivElement | null; onSetup: (text: string) => void; cameraSettings: () => void;
+};
+
+export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel, advanced, onSetup, cameraSettings }: Props) {
   const { state, start, stop, failPreview } = useCamera();
+  const autoTrack = useRef(false);
+  const [large, setLarge] = useState(false);
   const [request, setRequest] = useState<RequestMode>("720p · 60 fps");
   const videoRef = useRef<HTMLVideoElement>(null);
   const [readyStream, setReadyStream] = useState<MediaStream | null>(null);
@@ -44,7 +55,7 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
   const regions = standard && !calibrating ? base?.regions ?? initialRegions : calibration.state.regions;
   const virtual = useMemo(() => ({ regions, sensitivity, placement, tolerance, camera: { width: sourceWidth, height: sourceHeight } }), [regions, sensitivity, placement, tolerance, sourceWidth, sourceHeight]);
   const precision = calibrating || calibration.state.mismatch ? null : saved;
-  const { snapshot, trial, captureFlat, observe: observeContact } = useContact(standard ? virtual : precision, stream, timer);
+  const { snapshot, trial, captureFlat, finishTest, observe: observeContact } = useContact(standard ? virtual : precision, stream, timer);
   const observeCalibration = calibration.observe;
   const observe = useCallback((frame: HandObservation | null) => {
     observeCalibration(frame);
@@ -52,11 +63,11 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
   }, [observeCalibration, observeContact]);
   const { canvas: overlayRef, processFrame: processTrackingFrame, ...tracking } = useHandTracking(videoRef, stream, mirrored, state.muted, flipped, observe);
 
-  const { expanded } = calibration.state;
-  const { setExpanded } = calibration.controller;
+  const expanded = calibrating ? calibration.state.expanded : large && Boolean(stream);
+  const setExpanded = calibrating ? calibration.controller.setExpanded : setLarge;
   useEffect(() => { calibration.controller.setTracking(tracking.enabled && tracking.state?.status === "active"); }, [calibration.controller, tracking.enabled, tracking.state?.status]);
   useEffect(() => {
-    if (!expanded || !calibrating) return;
+    if (!expanded) return;
     const previous = document.activeElement as HTMLElement | null;
     const root = cameraRef.current;
     root?.querySelector<HTMLButtonElement>('[data-expand]')?.focus();
@@ -107,6 +118,14 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
   const active = state.status === "active";
   const requesting = state.status === "requesting";
   const ready = active && readyStream === stream && !state.muted;
+  const trackingActive = tracking.state?.status === "active";
+  const failed = tracking.state?.status === "error" || tracking.state?.status === "unavailable";
+  useEffect(() => {
+    if (ready && autoTrack.current) {
+      autoTrack.current = false;
+      tracking.start();
+    }
+  }, [ready, tracking]);
   const message = active && !state.muted && !ready ? "Camera active. Waiting for video…" : state.message;
   const settings = state.settings;
   const width = settings?.width;
@@ -121,12 +140,64 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
   const missingSelection = Boolean(state.selectedDeviceId) && !state.devices.some((device) => device.deviceId === state.selectedDeviceId);
   const showDevices = state.devices.length > 1 || (!active && missingSelection);
 
+  const { timer: clock, inspection, diagnostic } = timer.snapshot();
+  const locked = inProgress(clock) || inspection !== null || diagnostic;
+  const invalidProfile = !standard && (!precision || (["left", "right"] as const).some(key =>
+    compareReferences(precision.references.rest[key], precision.references.hover[key], precision.camera.height / precision.camera.width).issue));
+  const test = snapshot?.rehearsal;
+  const contact = trackingActive ? snapshot : null;
+  const threshold = clock.phase === "running" || test === "running" ? timer.snapshot().settings.stop : undefined;
+  const messages = { left: feedback(contact, "left", threshold), right: feedback(contact, "right", threshold) };
+  const guidance = requesting ? "Allow camera access." : !active ? state.status === "inactive" ? "Set up your camera." : "Check camera access."
+    : !ready ? "Waiting for video…" : failed ? "Check hand tracking." : !trackingActive ? tracking.enabled ? "Starting hand tracking…" : "Enable hand tracking."
+    : invalidProfile ? "Calibrate Precision or select Standard." : !snapshot ? "Waiting for tracking…"
+    : snapshot.capturing ? snapshot.countdown ? "Get ready · " + snapshot.countdown : "Hold both palms flat."
+    : test ? test === "stopped" ? "Sensor test complete." : test === "running" ? "Return both hands flat."
+      : test === "armed" ? "Lift either hand." : test === "priming" ? "Hold still." : "Place both hands flat."
+    : !snapshot.calibrated ? "Capture flat hands." : "";
+  useEffect(() => { onSetup(guidance); }, [guidance, onSetup]);
+  function editRegions() {
+    if (locked) return;
+    setLarge(false);
+    calibration.controller.startStandard(regions);
+    window.scrollTo(0, 0);
+  }
+  function enable() {
+    setLarge(false);
+    autoTrack.current = true;
+    start(undefined, request);
+  }
+  const calibrationControls = <CalibrationControls advanced={advanced} locked={locked} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={editRegions} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} />;
+  const toggles = [
+    { name: "mirror", label: "Mirror preview", value: mirrored, change: setMirrored },
+    { name: "flip", label: "Flip vertically", value: flipped, change: setFlipped },
+    { name: "hands", label: "Show landmarks", value: tracking.overlay, change: tracking.setOverlay },
+  ] as const;
+  const trackingControls = (
+        <TrackingControls
+          available={ready}
+          enabled={tracking.enabled}
+          state={tracking.state}
+          diagnostics={tracking.diagnostics}
+          onStart={tracking.start}
+          onStop={tracking.stop}
+          advanced={advanced}
+        />
+  );
   return (
-    <section id="camera-panel" ref={cameraRef} className={`${styles.camera} ${calibrating ? styles.calibrating : ""} ${expanded && calibrating ? styles.expanded : ""}`} data-calibrating={calibrating} aria-labelledby="camera-heading" role={expanded && calibrating ? "dialog" : undefined} aria-modal={expanded && calibrating ? true : undefined}>
+    <section id="camera-panel" ref={cameraRef} className={`${styles.camera} ${calibrating ? styles.calibrating : ""} ${expanded ? styles.expanded : ""}`} data-calibrating={calibrating} aria-labelledby="camera-heading" role={expanded ? "dialog" : undefined} aria-modal={expanded || undefined}>
       <div className={styles.heading}>
-        <h2 id="camera-heading">Camera workspace</h2>
-        <span>{active ? "Active" : requesting ? "Requesting access" : "Off"}</span>
-        {calibrating && <button type="button" data-expand onClick={() => setExpanded(!expanded)}>{expanded ? "Exit expanded view" : "Expand camera"}</button>}
+        <h2 id="camera-heading" aria-label="Camera workspace"><Icon name="camera"/>Camera</h2>
+        <span className={styles.state} data-error={failed} data-live={trackingActive}>{requesting ? "Connecting" : !active ? "Off" : failed ? "Tracking error" : !trackingActive ? tracking.enabled ? "Starting tracking" : "Tracking off" : "Tracking on"}</span>
+        {ready && !calibrating && !expanded && <div className={styles.setupActions}>
+          {standard && !snapshot?.capturing && !test && <button onClick={editRegions} disabled={locked}>Set up sensors</button>}
+          {!standard && !snapshot?.capturing && !test && <button className={invalidProfile ? "primary" : ""} disabled={locked} onClick={calibration.controller.begin}>{saved ? "Recalibrate" : "Calibrate sensors"}</button>}
+          {trackingActive && snapshot && !invalidProfile && (test ?
+            <button className="primary" onClick={finishTest}>Begin solving</button> :
+            <button className={snapshot.calibrated ? "" : "primary"} disabled={locked} onClick={captureFlat}>
+              {snapshot.capturing ? "Cancel flat capture" : snapshot.calibrated ? "Recapture flat hands" : "Capture flat hands"}
+            </button>)}
+        </div>}
       </div>
       <div className={styles.previewColumn}>
       <div className={styles.frameSpace}>
@@ -144,38 +215,66 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
           onError={() => { if (stream) failPreview(stream); }}
         />
         <canvas ref={overlayRef} className={styles.overlay} aria-hidden="true" />
-        {ready && (standard || calibrating || saved) && <SensorOverlay polygon={polygon && standard} reading={calibrating && !standard ? undefined : snapshot?.reading ?? null} regions={regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
+        {ready && (standard || calibrating || saved) && <SensorOverlay messages={calibrating ? undefined : messages} polygon={polygon && standard} reading={calibrating && !standard ? undefined : snapshot?.reading ?? null} regions={regions} editable={calibration.state.stage === "regions"} mirrored={mirrored} flipped={flipped} occupied={calibration.state.occupied} width={sourceWidth} height={sourceHeight} onChange={calibration.controller.setRegions} />}
         <CapturePrompt state={calibration.state} />
-        {!ready && <p className={styles.message} aria-hidden="true">{message}</p>}
       </div>
+      {!ready && <div className={styles.message}>
+        <svg className={styles.framing} width="220" height="110" viewBox="0 0 220 110" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+          <path d="M25 7H6v18m189-18h19v18M6 85v18h19m170 0h19V85"/>
+          <g strokeDasharray="4 4" strokeWidth="1.5"><rect x="24" y="40" width="43" height="46" rx="5"/><rect x="153" y="40" width="43" height="46" rx="5"/></g>
+          <g stroke="var(--accent)" strokeWidth="1.6">
+            <path d="M110 19l30 16v34l-30 16-30-16V35z" fill="#312e49"/>
+            <path d="M110 19l30 16-30 16-30-16z" fill="#514b77"/>
+            <path d="M110 51v34M90 30l30 16v34m-20-55 30 16v33M130 30l-30 16v34m20-55L90 41v33M80 46l30 16 30-16M80 57l30 16 30-16"/>
+          </g>
+        </svg>
+        <h3>{requesting ? "Allow access in your browser" : active ? "Connecting camera" : state.status === "inactive" ? "Time solves with your hands" : "Camera unavailable"}</h3>
+        <p>{state.status === "inactive" ? "Frame your cube and both hands. We’ll guide you through the sensor setup." : message}</p>
+        {!active && (requesting ? <button onClick={stop}>Cancel request</button> : <button className="primary" onClick={enable}><Icon name="camera"/>{state.status === "inactive" ? "Enable camera" : "Retry camera"}</button>)}
+        <small><Icon name="lock" size={14}/>Video stays on this device</small>
+      </div>}
+      {ready && !calibrating && guidance && <div className={styles.prompt}>
+        {failed ? tracking.state?.message : invalidProfile ? "Precision needs valid resting, hover and release references. Switch to Standard in Settings for quick setup."
+        : snapshot?.capturing ? snapshot.countdown ? "Set one open palm down in each zone · " + snapshot.countdown : "Keep fingers open and both palms flat and still."
+        : test ? test === "stopped" ? "Setup complete. Scramble your cube, then choose Begin solving." : "Practice test · " + guidance + " No solve will be saved."
+        : snapshot?.warning || (trackingActive && snapshot ? "Frame your cube and hands. Adjust zones if needed. Capture starts after 3 seconds." : guidance)}
+      </div>}
       </div>
       <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
-      <details className={styles.deviceControls} open={!calibrating}><summary>Camera & tracking controls</summary>
-      <div className={styles.controls}>
-        <div className={styles.actions}>
-          {active || requesting ? (
-            <button type="button" onClick={stop}>{requesting ? "Cancel request" : "Turn camera off"}</button>
-          ) : (
-            <button type="button" onClick={() => start(undefined, request)}>
-              {state.status === "inactive" ? "Enable camera" : "Retry camera"}
-            </button>
-          )}
-          <label className={styles.mirror}>
-            <input type="checkbox" checked={mirrored} onChange={(event) => setMirrored(event.target.checked)} />
-            Mirror preview
-          </label>
-          <label className={styles.mirror}><input type="checkbox" checked={flipped} onChange={(event) => setFlipped(event.target.checked)} /> Flip vertically</label>
+      <div className={styles.toolbar}>
+        {ready && !trackingActive && (!tracking.enabled || failed) && <button onClick={tracking.start}>{failed ? "Try tracking again" : "Resume hand tracking"}</button>}
+        {active && <button title="Turn camera off" aria-label="Turn camera off" onClick={stop}><Icon name="power"/></button>}
+        {toggles.map(item => <label key={item.name} className="action" title={item.label}>
+          <input aria-label={item.label} type="checkbox" checked={item.value} onChange={event => item.change(event.target.checked)}/><Icon name={item.name}/>
+        </label>)}
+        <span>{snapshot?.calibrated ? "Flat reference active" : ready ? standard ? "Standard setup" : "Precision setup" : requesting || active ? "Connecting…" : "Camera is off."}</span>
+        {!calibrating && !expanded && <button title="Camera settings" aria-label="Camera settings" onClick={cameraSettings}><Icon name="settings"/></button>}
+        <button data-expand disabled={!active} title={expanded ? "Exit expanded view" : "Expand camera"} aria-label={expanded ? "Exit expanded view" : "Expand camera"} onClick={() => setExpanded(!expanded)}><Icon name={expanded ? "close" : "expand"}/></button>
+      </div>
+      {calibrating && <details className={styles.deviceControls}><summary>Camera &amp; tracking controls</summary>{trackingControls}</details>}
+      </div>
+      {calibrating && <div className={styles.calibrationPanel}>{calibrationControls}</div>}
+      {!calibrating && sensorsPanel && createPortal(calibrationControls, sensorsPanel)}
+      {hands && createPortal(<>
+        <HandStatus messages={messages}/>
+        {snapshot?.calibrated && snapshot.warning && <small>{snapshot.warning}</small>}
+      </>, hands)}
+      {devices && createPortal(<>
           {showDevices && (
             <label className={styles.device}>
-              <span className="sr-only">Camera device</span>
-              <select value={state.selectedDeviceId} onChange={(event) => start(event.target.value, request)}>
+              <span>Camera device</span>
+              <select disabled={requesting} value={state.selectedDeviceId} onChange={(event) => {
+                if (locked && !window.confirm("Interrupt timing and change camera?")) return;
+                autoTrack.current = !active;
+                start(event.target.value, request);
+              }}>
                 <option value="">Default camera</option>
                 {missingSelection && <option value={state.selectedDeviceId}>Selected camera unavailable</option>}
                 {state.devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label}</option>)}
               </select>
             </label>
           )}
-        </div>
+
         <p className={styles.settings}>
           {active ? (settingsText ? `Negotiated: ${settingsText}` : "Camera settings not reported.") : <>Live preview stays on this device.{" "}
             <select aria-label="Camera request" className={styles.request} disabled={requesting} value={request} onChange={event => setRequest(event.target.value as RequestMode)}>
@@ -183,19 +282,11 @@ export function CameraPreview({ timer, cameraHold }: { timer: TimerSession; came
             </select>
           </>}
         </p>
-        <TrackingControls
-          available={ready}
-          enabled={tracking.enabled}
-          state={tracking.state}
-          diagnostics={tracking.diagnostics}
-          overlay={tracking.overlay}
-          onStart={tracking.start}
-          onStop={tracking.stop}
-          onOverlay={tracking.setOverlay}
-        />
-      </div></details>
-      </div>
-      <div className={styles.calibrationPanel}><CalibrationControls captureFlat={captureFlat} locked={inProgress(timer.snapshot().timer) || timer.snapshot().inspection !== null} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={() => calibration.controller.startStandard(regions)} onSaveStandard={calibration.saveStandard} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onSave={calibration.save} onDelete={calibration.remove} /></div>
+        <div className={styles.orientation}>{toggles.map(item => <label key={item.name}>
+          <input type="checkbox" checked={item.value} onChange={event => item.change(event.target.checked)}/>{{ mirror: "Horizontal reflection", flip: "Vertical reflection", hands: "Landmark overlay" }[item.name]}
+        </label>)}</div>
+        {!calibrating && trackingControls}
+      </>, devices)}
     </section>
   );
 }

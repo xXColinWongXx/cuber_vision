@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import type { TrackingDiagnostics, TrackingState } from "./tracking-session";
 import styles from "./tracking-controls.module.css";
 
@@ -6,13 +7,12 @@ type Props = {
   enabled: boolean;
   state: TrackingState | null;
   diagnostics: TrackingDiagnostics | null;
-  overlay: boolean;
+  advanced: HTMLDivElement | null;
   onStart: () => void;
   onStop: () => void;
-  onOverlay: (visible: boolean) => void;
 };
 
-export function TrackingControls({ available, enabled, state, diagnostics, overlay, onStart, onStop, onOverlay }: Props) {
+export function TrackingControls({ available, enabled, state, diagnostics, advanced, onStart, onStop }: Props) {
   const error = state?.status === "error" || state?.status === "unavailable";
   const measured = (value: number | null | undefined, suffix = "") => value == null ? "Unavailable" : `${value.toFixed(1)}${suffix}`;
   return (
@@ -21,12 +21,11 @@ export function TrackingControls({ available, enabled, state, diagnostics, overl
         <button type="button" disabled={!available} onClick={enabled && !error ? onStop : onStart}>
           {enabled && !error ? "Stop tracking" : error ? "Retry tracking" : "Enable tracking"}
         </button>
-        <label><input type="checkbox" checked={overlay} onChange={(event) => onOverlay(event.target.checked)} /> Show landmarks</label>
       </div>
       <p role="status" aria-label="Tracking status" className={styles.status}>
         {!available ? "Enable the camera to track hands." : state?.message ?? "Hand tracking is off."}
       </p>
-      {enabled && state?.status === "active" && <details className={styles.diagnostics}>
+      {enabled && state?.status === "active" && advanced && createPortal(<details className={styles.diagnostics}>
         <summary>Tracking diagnostics</summary>
         <dl>
           <div><dt>{diagnostics?.observationSource === "playback-time" ? "Playback updates/s" : "Observed video FPS"}</dt><dd>{measured(diagnostics?.observedFps)}</dd></div>
@@ -39,7 +38,7 @@ export function TrackingControls({ available, enabled, state, diagnostics, overl
           <div><dt>Presentation gaps</dt><dd>{diagnostics?.presentationGaps ?? "Unavailable"}</dd></div>
         </dl>
         <p>Local CPU worker · up to 30 inferences/s. Detection order is not hand identity.</p>
-      </details>}
+      </details>, advanced)}
     </div>
   );
 }
