@@ -63,6 +63,7 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
   const { snapshot, trial, act, finishTest, observe: observeContact } = useContact(
     standard || !precision ? virtual : precision, stream, timer, stage === "flat" || invalidProfile);
   const verified = !invalidProfile && snapshot?.stage === "verified";
+  if (guide && verified && !editing) setGuide(false);
   const calibrating = editing || (guide && !verified && (state.status === "requesting" || !!stream));
   useLayoutEffect(() => { timer.editing(calibrating); }, [timer, calibrating]);
   const observeCalibration = calibration.observe;
@@ -154,6 +155,7 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
   const contact = trackingActive ? snapshot : null;
   const threshold = clock.phase === "running" || contact?.test.phase === "running" ? timer.snapshot().settings.stop : undefined;
   const messages = { left: feedback(contact, "left", threshold), right: feedback(contact, "right", threshold) };
+  if (stage === "regions" && contact?.fit) messages.left = messages.right = "Fits";
   const guidance = requesting ? "Allow camera access." : !active ? state.status === "inactive" ? "Set up your camera." : "Check camera access."
     : !ready ? "Waiting for video…" : failed ? "Retry hand tracking." : !trackingActive ? tracking.enabled ? "Starting hand tracking…" : "Resume hand tracking."
     : invalidProfile ? "Calibrate Precision or select Standard." : !snapshot ? "Waiting for tracking…"
@@ -171,9 +173,10 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
     setGuide(guided);
     autoTrack.current = true;
     start(undefined, request);
-    if (guided) window.scrollTo(0, 0);
+    window.scrollTo(0, 0);
   }
   function exit() {
+    if (stage === "idle" && (contact?.capturing || contact?.stage === "testing")) act("cancel");
     setGuide(false);
     setLarge(false);
     calibration.controller.cancel();
@@ -186,8 +189,8 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
     setGuide(false);
     window.scrollTo(0, 0);
   }
-  const positioning = stage === "setup" || (stage === "idle" && (invalidProfile || (!standard && !contact?.calibrated)));
-  const connected = ready && trackingActive && !!contact;
+  const positioning = stage === "setup" || (stage === "idle" && (invalidProfile || contact?.stage === "position"));
+  const connected = ready && trackingActive && (!!contact || editing);
   const calibrationControls = <CalibrationControls advanced={advanced} locked={locked} timing={timer.snapshot().settings} cameraHold={cameraHold} polygon={polygon} onPolygon={setPolygon} trial={trial} onSetup={editRegions} onSettings={calibration.updateSettings} cameraChanged={mismatch} contact={snapshot} state={calibration.state} controller={calibration.controller} cameraReady={ready} onDelete={calibration.remove} />;
   const toggles = [
     { name: "mirror", label: "Mirror preview", value: mirrored, change: setMirrored },
@@ -249,7 +252,7 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
         {!active && !calibrating && (requesting ? <button onClick={stop}>Cancel request</button> : <button className="primary" onClick={() => enable(clock.method === "camera")}><Icon name="camera"/>{state.status !== "inactive" ? "Retry camera" : clock.method === "camera" ? "Set up camera timing" : "Enable camera"}</button>)}
         <small><Icon name="lock" size={14}/>Video stays on this device</small>
       </div>}
-      {ready && !calibrating && guidance && <div className={styles.prompt}>{failed ? tracking.state?.message : guidance}</div>}
+      {ready && !calibrating && (failed || clock.method === "keyboard") && guidance && <div className={styles.prompt}>{failed ? tracking.state?.message : guidance}</div>}
       </div>
       <p role="status" aria-label="Camera status" className="sr-only">{message}</p>
       <div className={styles.toolbar}>
@@ -267,7 +270,7 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
       {calibrating && <div className={styles.calibrationPanel}>
         <SetupGuide state={positioning ? "setup" : stage} standard={standard} connected={connected}
           error={failed ? tracking.state?.message ?? guidance : guidance} snapshot={contact} messages={messages}
-          act={act} begin={() => stage === "setup" ? calibration.controller.next() : calibration.controller.startStandard(regions)}
+          act={act} begin={() => stage === "setup" ? calibration.controller.next() : calibration.controller.startRegions(regions)}
           back={() => stage === "idle" ? calibration.controller.begin() : calibration.controller.back()} finish={finish}>
           {calibrationControls}
         </SetupGuide>

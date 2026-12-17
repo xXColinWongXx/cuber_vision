@@ -51,7 +51,7 @@ type Props = {
 
 export function SetupGuide({ state, standard, connected, error, snapshot: s, messages, act, begin, back, finish, children }: Props) {
   const fitting = state === "regions";
-  const positioning = state === "setup" || (state === "idle" && s?.stage === "position");
+  const positioning = state === "setup";
   const precision = ["rest", "hover", "release", "review"].includes(state);
   const steps = ["Connect", "Frame desk", "Fit sensors", ...(standard ? [] : ["Precision"]), "Flat hands", "Test timing", "Finish"];
   const index = !connected ? 0 : positioning ? 1 : fitting ? 2 : precision ? 3 :
@@ -70,12 +70,12 @@ export function SetupGuide({ state, standard, connected, error, snapshot: s, mes
       <button className="primary" disabled={!s?.visible} onClick={begin}>Position sensors</button>
     </>}
     {fitting && <><h3>Fit both sensors</h3><p>Drag one zone under each resting palm. Drag the corner to resize. Leave a gap and fit each whole palm inside.</p>
-      <p>Rest both hands together to check the fit. Once checked, you can lift them.</p>
+      <p>Rest both hands together to check the fit. New zones need a fresh capture and timing test.</p>
       <HandStatus messages={messages}/>
       <p role="status">{s?.fit ? "✓ Both palms fit these zones." : "Waiting for one open palm in each zone."}</p></>}
     {(fitting || precision) && children}
     {connected && s && !positioning && !fitting && !precision && <TimingSteps s={s} messages={messages} act={act} finish={finish}/>}
-    {connected && !positioning && !s?.capturing && s?.stage !== "testing" && <button className="quiet" onClick={back}>Back</button>}
+    {connected && !positioning && !s?.capturing && s?.stage !== "testing" && <button className="quiet" onClick={s?.stage === "passed" ? () => act("cancel") : back}>Back</button>}
   </div>;
 }
 
@@ -87,7 +87,7 @@ function TimingSteps({ s, messages, act, finish }: Pick<Props, "messages" | "act
   const passed = s.stage === "passed";
   const failed = s.stage === "failure";
   return <>
-    <h3>{instruction(s)}</h3>
+    <h3>{testing || passed ? "Timing check" : s.capturing ? "Flat hands" : instruction(s)}</h3>
     {s.stage === "capture" && <>
       <p>Start the countdown, then rest both hands palm down inside the zones. Keep fingers open and still for half a second.</p>
       <label><input type="checkbox" checked={audio.enabled} onChange={event => void audio.enable(event.target.checked)}/> Audible cues</label>
@@ -103,10 +103,10 @@ function TimingSteps({ s, messages, act, finish }: Pick<Props, "messages" | "act
       <button onClick={() => act("recapture")}>Recapture hands</button>
     </>}
     {(testing || passed || (failed && s.calibrated)) && <div className={styles.results}>
-      <p>{phase === "idle" ? "○" : "✓"} Both hands placed</p>
-      <p>{["armed","running","stopped"].includes(phase) ? "✓" : "○"} Hold confirmed</p>
-      <p>{s.test.start ? "✓" : "○"} Lift started timer</p>
-      <p>{s.test.stop ? "✓" : "○"} Both hands stopped timer</p>
+      <p data-confirmed={phase !== "idle"}>{phase === "idle" ? "○" : "✓"} Both hands placed</p>
+      <p data-confirmed={!!s.test.motion}>{["armed","running","stopped"].includes(phase) ? "✓" : "○"} Hold confirmed</p>
+      <p data-confirmed={!!s.test.start}>{s.test.start ? "✓" : "○"} Lift started timer</p>
+      <p data-confirmed={!!s.test.stop}>{s.test.stop ? "✓" : "○"} Both hands stopped timer</p>
     </div>}
     {testing && phase !== "priming" && <p>{s.reason}</p>}
     {(s.capturing || testing || failed) && <HandStatus messages={messages}/>}

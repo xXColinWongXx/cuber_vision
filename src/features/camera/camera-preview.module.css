@@ -88,7 +88,7 @@
 .guide h3, .guide h4 { font-size: 21px; color: var(--foreground); font-weight: 600; letter-spacing: -.025em; }
 .guide ol { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; padding-bottom: 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .guide [aria-current=step], .step { color: var(--accent); font-weight: 600; }
-.guide [data-done=true], .results { color: var(--ready); }
+.guide [data-done=true], .results [data-confirmed=true] { color: var(--ready); }
 .guide [role=alert] { color: var(--error); }
 .guide .hands > div { background: var(--control); padding: 8px; }
 .guide button { min-height: 40px; }

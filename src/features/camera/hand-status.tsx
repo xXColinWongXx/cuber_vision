@@ -30,8 +30,9 @@ export function feedback(contact: Snapshot | null, key: Sensor, threshold?: numb
 export function HandStatus({ messages }: { messages: Record<Sensor, string> }) {
   return <div className={styles.hands}>{sensors.map(key => {
     const text = messages[key];
-    return <div key={key} data-ready={text === "Ready"} data-waiting={text === "Waiting"}>
-      <Icon name={text === "Ready" ? "check" : "hands"} size={21} />
+    const ready = text === "Ready" || text === "Fits";
+    return <div key={key} data-ready={ready} data-waiting={text === "Waiting"}>
+      <Icon name={ready ? "check" : "hands"} size={21} />
       <div><b>{key === "left" ? "Left" : "Right"} hand</b><span>{text}</span></div>
     </div>;
   })}</div>;
