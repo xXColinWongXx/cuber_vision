@@ -81,7 +81,7 @@ function Guide({ camera, enabled, hold }: { camera: boolean; enabled: boolean; h
       <p>Scramble your cube using the moves above.</p>
       <ol>
         {camera ? <>
-          <li>Enable your camera. Tracking starts automatically. Frame your desk and capture flat hands once for your setup. Place one open palm down inside each sensor.</li>
+          <li>Choose Set up camera timing. Frame your desk, fit both sensors, capture flat hands and pass the timing test. For each solve, place one open palm down inside each sensor.</li>
           {enabled && <li>Hold for {hold} ms after placement settles. At blue Inspection ready, lift either hand to inspect. Put the cube down and return both hands flat for a second hold. The countdown continues.</li>}
           <li>Hold still for {hold} ms after placement settles. Amber means priming. At green Armed, lift either hand to start. Return both hands flat to stop.</li>
           <li>Lift away, scramble again and replace both hands for the next attempt.</li>
