@@ -109,6 +109,7 @@ export function createPractice(generator: Generator = browserGenerator()) {
   }
   return {
     snapshot: () => state,
+    attemptId: () => attempt?.id,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     prepare: fill,
     next() { if (!state.locked) advance(); },
