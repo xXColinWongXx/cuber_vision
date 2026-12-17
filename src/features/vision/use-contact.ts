@@ -76,10 +76,7 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
       if (trial.tick(frame.frame.observedAtMs, timer)) { timer.trialStarted(); classifier.reset(); }
       track(classifier.observe(frame, now, setup.reference()));
       setup.observe(last, frame.frame.observedAtMs, now, frame.frame.discontinuity, frame.hands.length === 2);
-      if (setup.snapshot(now).stage !== "verified" && !timer.snapshot().diagnostic) {
-        if ("sensitivity" in profile) trial.append(last, profile, frame.frame.observedAtMs, now, timer, frame, frameRate, false);
-        return;
-      }
+      if (!setup.verified() && !timer.snapshot().diagnostic) return;
       const phase = timer.snapshot().timer.phase;
       if (frame.frame.discontinuity) timer.cameraLost("Camera timeline changed");
       else timer.observe(last, frame.frame.observedAtMs, now, frame.frame.height / frame.frame.width, frame.completedAtMs);
