@@ -173,3 +173,7 @@
 .move, .resize { min-height: 0; padding: 0; }
 .move:hover:enabled { background: transparent; }
 .idle select { min-width: 0; }
+.prompt strong { font-size: clamp(22px, 3vw, 48px); }
+.prompt[data-phase=preparing] strong { font-size: clamp(30px, 4.5vw, 72px); }
+.prompt[data-phase=success] strong { color: var(--ready); }
+.prompt[data-phase=failure] strong { color: var(--error); }

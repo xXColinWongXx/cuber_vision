@@ -85,7 +85,7 @@ export function createCalibrationController(now = () => performance.now()) {
         publish({ stage, collecting: false, capturePhase: "idle", message: "" });
       } else publish({ stage: "regions", collecting: false, references: {}, message: "", capturePhase: "idle" });
     },
-    begin() { capture = null; publish({ stage: "setup", regions: state.saved?.regions ?? structuredClone(initialRegions), references: {}, collecting: false, capturePhase: "idle", count: 0, progress: 0, message: "" }); },
+    begin() { capture = null; publish({ stage: "setup", candidate: undefined, regions: (state.settings.mode === "standard" ? state.settings.setup?.regions : undefined) ?? state.saved?.regions ?? structuredClone(initialRegions), references: {}, collecting: false, capturePhase: "idle", count: 0, progress: 0, message: "" }); },
     cancel() { interrupt("Calibration cancelled. Saved calibration is unchanged."); },
     setRegions(regions: Regions) {
       if (state.stage !== "regions") return;
