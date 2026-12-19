@@ -1,3 +1,4 @@
+import { storageMessage } from "./data-settings";
 import Link from "next/link";
 import { Icon } from "./icon";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -39,7 +40,7 @@ function SessionEditor({ practice, book }: Props) {
     <button disabled={book.locked} onClick={() => { setName(book.active.name); dialog.current?.showModal(); }} title="Manage sessions" aria-label="Manage"><Icon name="edit" /></button>
     <dialog ref={dialog} className={styles.editor} aria-label="Manage sessions">
       <h2>{events[book.active.puzzle]} sessions</h2>
-      <p>Temporary · Reloading clears all sessions.</p>
+      <p>{storageMessage(book)}</p>
       <label>Session name<input maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>
       <button disabled={book.locked || !name.trim()} onClick={() => { practice.rename(name); close(); }}>Rename</button>
       <button disabled={book.locked || !name.trim()} onClick={() => { practice.create(name); close(); }}>Create session</button>
@@ -80,7 +81,7 @@ export function PracticeControls({ practice, book, show, setShow, settings, open
         {Object.entries(events).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
       <select aria-label="Practice session" value={active.id} disabled={locked} onChange={e => practice.select(e.target.value)}>
-        {book.sessions.map(s => <option key={s.id} value={s.id}>{s.name} · {events[s.puzzle]} ({s.solves.length})</option>)}
+        {book.loading ? <option value={active.id}>Loading…</option> : book.sessions.map(s => <option key={s.id} value={s.id}>{s.name} · {events[s.puzzle]} ({s.count})</option>)}
       </select>
       <SessionEditor practice={practice} book={book} />
     </div>
@@ -90,7 +91,7 @@ export function PracticeControls({ practice, book, show, setShow, settings, open
     <h1 className="sr-only">Solving workspace</h1>
     <div className={styles.scramble}>
       <span className={styles.kicker}><Icon name="shuffle" /> Scramble</span>
-      <p data-scramble aria-live="polite">{current?.text ?? (book.error ? "Scramble unavailable" : "Generating scramble…")}</p>
+      <p data-scramble aria-live="polite">{book.loading ? "Loading practice…" : current?.text ?? (book.error ? "Scramble unavailable" : "Generating scramble…")}</p>
       <div className={styles.tools}>
         <button disabled={locked || !book.previous} title="Previous scramble" aria-label="Previous" onClick={practice.previous}><Icon name="previous"/></button>
         <button disabled={!current} title="Copy scramble" aria-label={copied || "Copy"} onClick={copy}>{copied || <Icon name="copy"/>}</button>
@@ -117,6 +118,7 @@ export function SessionHistory({ practice, book }: Props) {
   const [offset, setOffset] = useState(0);
   const page = Math.min(offset, Math.max(0, Math.floor((solves.length - 1) / 20) * 20));
   const end = solves.length - page;
+  if (book.loading) return <section className={styles.statistics} role="status">Loading practice…</section>;
   return <section className={styles.statistics} aria-labelledby="statistics-heading">
     <div className={styles.totals}>
       <div><h2 id="statistics-heading">Session statistics</h2><span>{solves.length} {solves.length === 1 ? "solve" : "solves"}</span></div>
@@ -157,6 +159,6 @@ export function SessionHistory({ practice, book }: Props) {
         </div>
       </div>
     </details>
-    <small>Temporary session · Reloading clears your solves</small>
+    <small>{storageMessage(book)}</small>
   </section>;
 }

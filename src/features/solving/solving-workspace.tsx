@@ -1,6 +1,8 @@
 "use client";
 
 import { PracticeControls, SessionHistory } from "./practice-controls";
+import { browserPractice } from "../../lib/storage/practice";
+import { DataSettings } from "./data-settings";
 import { createPractice } from "../solves/practice";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CameraPreview } from "@/features/camera/camera-preview";
@@ -138,9 +140,20 @@ function TimingDetails({ session }: { session: TimerSession }) {
 }
 
 export function SolvingWorkspace() {
-  const [practice] = useState(() => createPractice());
-  useEffect(() => { void practice.prepare(); }, [practice]);
+  const [practice] = useState(() => createPractice(undefined, browserPractice()));
+  useEffect(() => {
+    void practice.prepare();
+    const close = (event: PageTransitionEvent) => { if (!event.persisted) practice.close(); };
+    window.addEventListener("pagehide", close);
+    return () => window.removeEventListener("pagehide", close);
+  }, [practice]);
   const book = useSyncExternalStore(practice.subscribe, practice.snapshot, practice.snapshot);
+  useEffect(() => {
+    if (book.storage === "local" || book.loading || (book.storage === "temporary" && !book.sessions.some(s => s.count))) return;
+    function warn(event: BeforeUnloadEvent) { event.preventDefault(); }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [book.storage, book.loading, book.sessions]);
   const [session] = useState(() => createTimerSession(undefined, practice));
   const { timer, inspection, mode, diagnostic, holds, settings } = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   useTimerInput(session);
@@ -184,7 +197,12 @@ export function SolvingWorkspace() {
     : timer.phase === "stopped" ? completion : "";
   const showPhase = !inspectionReady && timer.phase !== "stopped" && timer.phase !== "idle";
   const [panel, setPanel] = useState(false);
-  const [diagram, setDiagram] = useState(false);
+  const { diagram, method: preferred, inspection: inspectEnabled } = book.preferences;
+  function setDiagram(diagram: boolean) { practice.preferences({ diagram }); }
+  useLayoutEffect(() => {
+    session.select(preferred);
+    session.inspectionMode(inspectEnabled ? preferred === "camera" ? "hands-free" : "manual" : "off");
+  }, [session, preferred, inspectEnabled]);
   const [setup, setSetup] = useState("Set up your camera.");
   const [hands, setHands] = useState<HTMLDivElement | null>(null);
   const [devices, setDevices] = useState<HTMLDivElement | null>(null);
@@ -202,8 +220,8 @@ export function SolvingWorkspace() {
   }
   function inspectionControl(primary: boolean) {
     return <label><Icon name="timer" />Inspection
-      <select aria-label={primary ? "Inspection" : "Inspection preference"} disabled={busy} value={mode} onChange={event => {
-        session.inspectionMode(event.target.value as typeof mode);
+      <select aria-label={primary ? "Inspection" : "Inspection preference"} disabled={busy || book.loading} value={mode} onChange={event => {
+        practice.preferences({ inspection: event.target.value !== "off" });
         if (primary) focusTimer();
       }}>
         <option value="off">Off</option>
@@ -220,8 +238,8 @@ export function SolvingWorkspace() {
           <div className={styles.methods} role="group" aria-label="Timing method">
             {(["camera", "keyboard"] as const).map(method => <button key={method} type="button"
               aria-label={method === "camera" ? "Camera timing" : "Keyboard timing"}
-              disabled={busy} aria-pressed={timer.method === method}
-              onClick={() => { session.select(method); focusTimer(); }}>
+              disabled={busy || book.loading} aria-pressed={timer.method === method}
+              onClick={() => { practice.preferences({ method }); focusTimer(); }}>
               <Icon name={method}/>{method === "camera" ? "Camera" : "Keyboard"}
             </button>)}
           </div>
@@ -298,6 +316,7 @@ export function SolvingWorkspace() {
             <label><input type="checkbox" checked={diagram} onChange={event => setDiagram(event.target.checked)} />Scramble diagram</label>
           </section>
         </div>
+        <DataSettings practice={practice} book={book} busy={busy} onRestore={() => session.reset()} />
         <section><h3>Advanced diagnostics</h3>
           <details className={styles.diagnostics} onToggle={event => setInspect(event.currentTarget.open)}>
             <summary>Timer diagnostics</summary>
