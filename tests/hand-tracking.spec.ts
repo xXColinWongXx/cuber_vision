@@ -1,20 +1,20 @@
+import { openSettings } from "./support/settings";
 import { readFile, writeFile } from "node:fs/promises";
 import { measurements } from "../src/features/vision/benchmark";
 import { parseTrial } from "../src/features/vision/trial";
 import { expect, test, type Page } from "@playwright/test";
 import { syntheticCamera } from "./support/synthetic-camera";
 
-async function mockWorker(page: Page, options: { failFirst?: boolean; delay?: number; loseHands?: boolean } = {}) {
+async function mockWorker(page: Page, options: { failFirst?: boolean; delay?: number } = {}) {
   let attempts = 0;
   await page.route("**/vision/hand-tracking.worker.js", async (route) => {
     const fail = options.failFirst && attempts++ === 0;
     await route.fulfill({ contentType: "text/javascript", body: `
-      let frames = 0;
       self.onmessage = ({data}) => {
         if (data.type === "initialize") setTimeout(() => self.postMessage(${fail ? '{type:"error",message:"Model load failed. Retry tracking."}' : '{type:"ready"}'}), ${options.delay ?? 0});
         if (data.type === "frame") {
           data.bitmap.close();
-          const count = ${options.loseHands ? '(++frames > 4 ? 0 : 2)' : '2'};
+          const count = data.loseHands ? 0 : 2;
           const landmarks = Array.from({length:count}, (_, hand) => Array.from({length:21}, (_, i) => ({x:0.2+hand*0.5+(i%4)*0.025,y:0.2+Math.floor(i/4)*0.08,z:0,visibility:0})));
           self.postMessage({type:"result",id:data.id,inferenceDurationMs:4,result:{landmarks,worldLandmarks:[],handedness:[],handednesses:[]}});
         }
@@ -25,16 +25,22 @@ async function mockWorker(page: Page, options: { failFirst?: boolean; delay?: nu
     const counters = { created: 0, terminated: 0, frames: 0 };
     Object.assign(window, { workerCounters: counters });
     window.Worker = class extends original {
+      tracking = false;
       constructor(url: string | URL, options?: WorkerOptions) {
         super(url, options);
+        if (!String(url).includes("hand-tracking.worker.js")) return;
+        this.tracking = true;
         counters.created++;
         const send = this.postMessage.bind(this);
         this.postMessage = (message: unknown, transfer?: Transferable[] | StructuredSerializeOptions) => {
-          if ((message as { type?: string }).type === "frame") counters.frames++;
+          if ((message as { type?: string }).type === "frame") {
+            counters.frames++;
+            Object.assign(message as object, { loseHands: Reflect.get(window, "loseHands") });
+          }
           send(message, Array.isArray(transfer) ? transfer : transfer?.transfer ?? []);
         };
       }
-      terminate() { counters.terminated++; super.terminate(); }
+      terminate() { if (this.tracking) counters.terminated++; super.terminate(); }
     };
   });
 }
@@ -43,9 +49,8 @@ const counters = (page: Page) => page.evaluate(() => (window as unknown as { wor
 const ink = (page: Page) => page.locator("canvas").evaluate((canvas: HTMLCanvasElement) => canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value > 0));
 async function activate(page: Page) {
   await page.goto("/");
+  await openSettings(page);
   await page.getByRole("button", { name: "Enable camera" }).click();
-  await expect(page.getByRole("button", { name: "Enable tracking" })).toBeEnabled();
-  await page.getByRole("button", { name: "Enable tracking" }).click();
 }
 
 test("independent controls render two synthetic hands, hide overlay without stopping inference, and clear on stop", async ({ page }) => {
@@ -85,9 +90,10 @@ test("model loading failure retries and stopping pending initialization prevents
 
 test("zero-hand inference clears previously drawn hands", async ({ page }) => {
   await syntheticCamera(page);
-  await mockWorker(page, { loseHands: true });
+  await mockWorker(page);
   await activate(page);
   await expect.poll(() => ink(page)).toBe(true);
+  await page.evaluate(() => Reflect.set(window, "loseHands", true));
   await expect.poll(() => ink(page)).toBe(false);
   await expect(page.getByRole("button", { name: "Stop tracking" })).toBeVisible();
 });
@@ -188,4 +194,14 @@ test("blank synthetic video exports real worker timestamps and bounded measureme
   await writeFile(info.outputPath("synthetic-metrics.json"), JSON.stringify({
     browser: page.context().browser()?.version(), samples: observations.length, deliveries: trial.deliveries?.length, metrics,
   }, null, 2));
+});
+
+test("guided setup recovers a failed model without reopening the camera", async ({ page }) => {
+  await syntheticCamera(page);
+  await mockWorker(page, { failFirst: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Set up camera timing" }).click();
+  await expect(page.getByText("Model load failed. Retry tracking.", { exact: true }).last()).toBeVisible();
+  await page.getByRole("button", { name: "Try tracking again" }).click();
+  await expect(page.getByRole("button", { name: "Position sensors" })).toBeEnabled();
 });

@@ -7,7 +7,7 @@
 .region {
   position: absolute;
   border: 2px dashed #f5cc75;
-  box-shadow: 0 0 0 1px #10251f;
+  box-shadow: 0 0 0 1px #1c1c24;
 }
 
 .sensorLabel {
@@ -15,7 +15,7 @@
   top: 0;
   left: 0;
   padding: 2px 5px;
-  background: #10251f;
+  background: #1c1c24;
   color: #fff;
   font-size: 0.75rem;
   max-width: 100%;
@@ -44,7 +44,7 @@
   bottom: -2px;
   width: 44px;
   height: 44px;
-  background: #10251f;
+  background: #1c1c24;
   color: #fff;
   cursor: nwse-resize;
   font-size: 1.25rem;
@@ -76,21 +76,6 @@
   margin-block: var(--space-3);
 }
 
-.controls button,
-.controls input,
-.controls select {
-  min-height: 44px;
-  border: 1px solid var(--border);
-  border-radius: var(--space-1);
-  background: var(--background);
-  color: var(--foreground);
-  padding: var(--space-2);
-  font: inherit;
-}
-
-.controls button { cursor: pointer; }
-.controls button:disabled { color: var(--muted); cursor: not-allowed; }
-.controls button:hover:not(:disabled) { background: var(--surface); }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-3); }
 .fields fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); border: 0; min-width: 0; }
 .fields legend { margin-bottom: var(--space-2); }
@@ -102,11 +87,11 @@
 .review div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .controls summary { cursor: pointer; padding-block: var(--space-2); }
 
-.idle { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.idle { display: grid; gap: 8px; width: 100%; padding: 0; border: none; margin: 0; }
 .idle h3, .idle p, .idle .actions { margin: 0; }
 .idle p:empty { display: none; }
 
-.selected { border-style: solid; box-shadow: 0 0 0 2px #10251f, 0 0 0 4px #fff; }
+.selected { border-style: solid; box-shadow: 0 0 0 2px #1c1c24, 0 0 0 4px #fff; }
 .numeric { margin-block: var(--space-2); }
 .captureSettings { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-block: var(--space-2); }
 .captureSettings label { display: grid; gap: var(--space-1); min-width: 0; }
@@ -122,7 +107,7 @@
   width: max-content;
   display: grid;
   gap: var(--space-1);
-  background: #10251f;
+  background: #1c1c24;
   color: #fff;
   border: 1px solid #fff;
   padding: var(--space-2) var(--space-4);
@@ -146,12 +131,12 @@
   background: transparent;
 }
 
-.region:is([data-state="contact"], [data-state="active"]) {
+.region[data-ready=true] {
   border: 3px solid #67edaa;
   background: rgb(38 193 113 / 12%);
 }
 
-.region[data-state="released"] {
+.region[data-state="released"][data-ready=false] {
   border: 2px dashed #efc783;
 }
 
@@ -166,11 +151,11 @@
   transform: translateX(-50%);
 }
 
-.region:is([data-state="contact"], [data-state="active"]) .sensorLabel {
+.region[data-ready=true] .sensorLabel {
   color: #88ffc0;
 }
 
-.region[data-state="released"] .sensorLabel {
+.region[data-state="released"][data-ready=false] .sensorLabel {
   color: #ffda98;
 }
 
@@ -185,17 +170,10 @@
 }
 
 .diagnostics[open] { flex-basis: 100%; }
-
-@media (min-width: 48.001rem) {
-  .idle {
-    margin-top: 6px;
-    padding-top: 6px;
-    gap: 2px 12px;
-    font-size: 0.8125rem;
-  }
-  .idle :is(button, select) { min-height: 34px; padding-block: 3px; }
-  .idle summary { padding-block: 3px; }
-  .idle details[open] { flex-basis: 100%; }
-  .idle p, .idle details { order: 1; }
-  .idle > select { width: 8rem; }
-}
+.move, .resize { min-height: 0; padding: 0; }
+.move:hover:enabled { background: transparent; }
+.idle select { min-width: 0; }
+.prompt strong { font-size: clamp(22px, 3vw, 48px); }
+.prompt[data-phase=preparing] strong { font-size: clamp(30px, 4.5vw, 72px); }
+.prompt[data-phase=success] strong { color: var(--ready); }
+.prompt[data-phase=failure] strong { color: var(--error); }

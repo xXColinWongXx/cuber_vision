@@ -7,7 +7,7 @@ export function useTimerInput(session: TimerSession) {
     function key(event: KeyboardEvent) {
       if (event.code !== "Space" || session.snapshot().timer.method !== "keyboard") return;
       const editing = event.target instanceof HTMLElement && (event.target.isContentEditable ||
-        event.target.closest("input,textarea,select,button,a,summary,dialog,[role=dialog],[role=separator],[role=button],[role=textbox]"));
+        event.target.closest("input,textarea,select,button,a,summary,dialog,#preferences,[role=dialog],[role=separator],[role=button],[role=textbox]"));
       if (editing || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
           document.visibilityState === "hidden" || document.querySelector("[data-calibrating=true],dialog[open]")) {
         if (event.type === "keyup") {

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CalibrationState } from "./calibration-controller";
 
-export function useCaptureAudio(state: CalibrationState) {
+export function useCaptureAudio(state: Pick<CalibrationState, "stage" | "collecting" | "countdown" | "capturePhase">) {
   const context = useRef<AudioContext | null>(null);
   const nodes = useRef<OscillatorNode[]>([]);
   const lastCue = useRef("");

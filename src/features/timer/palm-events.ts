@@ -6,8 +6,9 @@ export const stopOptions = [0.9, 0.93, 0.95];
 export const defaultEvents = { start: 0.11, stop: 0.9 };
 export type EventSettings = typeof defaultEvents;
 type Features = Record<Sensor, Feature | undefined>;
+export const confirmationGap = 180;
 const limits = {
-  gap: 180, noiseFloor: 0.025, noiseCeiling: 0.06, coherence: 0.55,
+  noiseFloor: 0.025, noiseCeiling: 0.06, coherence: 0.55,
   strong: 1.5, speed: 1.2, retreat: 0.07, excursion: 0.11, clearArea: 0.65,
   minScale: 0.55, maxScale: 1.65, maxReturnStep: 0.16, returnSpeed: 1.8,
 };
@@ -52,7 +53,7 @@ function departure(hand: Hand, time: number, threshold: number) {
     return { ...hand, candidate: null, reason: "Within movement noise" };
   if (coherent < limits.coherence * displacement)
     return { ...hand, candidate: null, reason: "Palm landmarks disagree" };
-  const candidate = hand.candidate !== null && time - hand.candidate <= limits.gap ? hand.candidate : time;
+  const candidate = hand.candidate !== null && time - hand.candidate <= confirmationGap ? hand.candidate : time;
   const supporting = base.area - palm.area >= 0.1 || Math.abs(palm.width / base.width - 1) >= 0.08;
   const alignedReach = displacement >= minimum * 1.15 && palm.step >= displacement * 0.9;
   const decisive = alignedReach || displacement >= minimum * limits.strong || (supporting && displacement >= minimum);
@@ -86,7 +87,7 @@ export function detect(motion: Motion, features: Features, time: number, aspect:
   const next = { ...motion, time, rejection: "" };
   for (const key of sensors) {
     const prior = motion[key];
-    const hand = movement(interval > limits.gap ? { ...prior, candidate: null, coherent: 0, speed: 0 } : prior, features[key], interval, aspect);
+    const hand = movement(interval > confirmationGap ? { ...prior, candidate: null, coherent: 0, speed: 0 } : prior, features[key], interval, aspect);
     if (!hand.previous) hand.reason = missing(key);
     if (running) hand.candidate = prior.candidate;
     next[key] = running ? arrival(hand, motion[key], interval, aspect, settings.stop, motion.arrival !== null) : departure(hand, time, settings.start);
@@ -100,7 +101,7 @@ export function detect(motion: Motion, features: Features, time: number, aspect:
     if (rejected) {
       next.arrival = null;
       next.rejection = rejected + " " + next[rejected].reason;
-    } else if (motion.arrival !== null && interval <= limits.gap && sensors.every(key => !features[key]?.reacquired)) {
+    } else if (motion.arrival !== null && interval <= confirmationGap && sensors.every(key => !features[key]?.reacquired)) {
       return { motion: next, onset: motion.arrival };
     } else {
       next.arrival = time;

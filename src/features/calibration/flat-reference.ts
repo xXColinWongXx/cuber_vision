@@ -1,44 +1,41 @@
 import { degrees, minimumArea, openHand, type Flat, type Reference } from "../vision/placement";
 import type { ContactObservation } from "../vision/contact";
 import { sensors, type Sensor } from "./geometry";
-import { cameraChanged, type CameraConfiguration } from "./profile";
 
-const key = "cuber_vision.flat.v1";
 function valid(flat: Flat) {
   return flat && ["Left", "Right"].includes(flat.label) && Array.isArray(flat.normal) &&
     flat.normal.length === 3 && flat.normal.every(Number.isFinite) && Math.abs(Math.hypot(...flat.normal) - 1) < 0.01;
 }
-function compatible({ left, right }: Reference) {
+
+export function compatible({ left, right }: Reference) {
   return valid(left) && valid(right) && left.label !== right.label && degrees(left.normal, right.normal) >= 145;
 }
 
-export function createFlatReference(camera: CameraConfiguration) {
+export function createFlatReference() {
   let saved: Reference | undefined;
-  let warning = "";
-  try {
-    const data = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (data && data.reference && compatible(data.reference)) {
-      if (cameraChanged(data.camera, camera)) warning = "Camera changed. Recapture flat hands.";
-      else saved = data.reference;
-    }
-  } catch {}
   let start = 0, previous = 0, count = 0;
   let mean: Reference | undefined;
-  function reset() { mean = undefined; count = 0; }
+  let reason = "";
+  function reset(message = "") { mean = undefined; count = 0; reason = message; }
+  function reject(message: string) { reset(message); return false; }
   function add(pair: Record<Sensor, ContactObservation>, time: number) {
     if (time <= previous || time - previous > 180) reset();
     previous = time;
     for (const side of sensors) {
       const { placement, feature, flat, fresh, observedAtMs } = pair[side];
-      if (!fresh || observedAtMs !== time || !placement?.assigned || !placement.inside || !feature ||
-          feature.area < minimumArea || !flat || !openHand(placement) || feature.reacquired || feature.step > 0.04 ||
+      const hand = side === "left" ? "Left" : "Right";
+      if (!fresh || observedAtMs !== time || !feature || !flat || !placement) return reject(hand + " hand needs to be fully visible.");
+      if (!placement.inside || feature.area < minimumArea) return reject(hand + " palm needs to be inside its sensor.");
+      if (!placement.assigned) return reject("Keep one hand in each separate sensor.");
+      if (!openHand(placement)) return reject("Open your " + side + " hand naturally.");
+      if (feature.reacquired || feature.step > 0.04 ||
           (mean && (mean[side].label !== flat.label || degrees(mean[side].normal, flat.normal) > 10))) {
-        reset();
-        return false;
+        return reject("Keep your " + side + " palm flat and still.");
       }
     }
     const sample = { left: pair.left.flat!, right: pair.right.flat! };
-    if (!compatible(sample) || pair.left.placement!.id === pair.right.placement!.id) { reset(); return false; }
+    if (!compatible(sample) || pair.left.placement!.id === pair.right.placement!.id)
+      return reject("Lay both palms face down. If this continues, adjust the camera angle.");
     if (!mean) { mean = structuredClone(sample); start = time; }
     for (const side of sensors) {
       const v = mean[side].normal;
@@ -49,11 +46,9 @@ export function createFlatReference(camera: CameraConfiguration) {
     count++;
     if (count < 5 || time - start < 500) return false;
     saved = mean;
-    warning = "";
-    try { localStorage.setItem(key, JSON.stringify({ camera, reference: saved })); }
-    catch { warning = "Flat reference available for this session only."; }
     reset();
     return true;
   }
-  return { add, reset, read: () => saved, warning: () => warning };
+  return { add, reset, read: () => saved,
+    status: () => ({ count, reason, progress: count ? Math.min(1, count / 5, (previous - start) / 500) : 0 }) };
 }

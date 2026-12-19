@@ -5,8 +5,8 @@ import styles from "./calibration.module.css";
 
 import type { ContactObservation } from "../vision/contact";
 
-type Props = { polygon: boolean; reading?: Record<Sensor, ContactObservation> | null; regions: Regions; editable: boolean; mirrored: boolean; flipped: boolean; occupied: { left: boolean; right: boolean }; width: number; height: number; onChange: (regions: Regions) => void };
-export function SensorOverlay({ polygon, reading, regions, editable, mirrored, flipped, occupied, width, height, onChange }: Props) {
+type Props = { messages?: Record<Sensor, string>; polygon: boolean; reading?: Record<Sensor, ContactObservation> | null; regions: Regions; editable: boolean; mirrored: boolean; flipped: boolean; occupied: { left: boolean; right: boolean }; width: number; height: number; onChange: (regions: Regions) => void };
+export function SensorOverlay({ messages, polygon, reading, regions, editable, mirrored, flipped, occupied, width, height, onChange }: Props) {
   const [selected, setSelected] = useState<Sensor>("left");
   const overlay = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; sensor: Sensor; start: Point; region: Region; resize: boolean; mirrored: boolean; flipped: boolean } | null>(null);
@@ -36,10 +36,13 @@ export function SensorOverlay({ polygon, reading, regions, editable, mirrored, f
     </svg>}
     {sensors.map((sensor) => {
       const state = reading === undefined ? undefined : reading?.[sensor].stable ?? "unknown";
+      const message = messages?.[sensor];
+      const ready = message ? message === "Ready" : state === "active" || state === "contact";
+      const label = message ? ready ? "Ready" : "sensor" : state;
       const r = regions[sensor];
       const corner = orientPoint({ x: r.x + (mirrored ? r.width : 0), y: r.y + (flipped ? r.height : 0) }, mirrored, flipped);
-      return <div key={sensor} className={`${styles.region} ${editable && selected === sensor ? styles.selected : ""}`} data-sensor={sensor} data-state={state} style={{ left: `${corner.x * 100}%`, top: `${corner.y * 100}%`, width: `${r.width * 100}%`, height: `${r.height * 100}%` }}>
-        <span className={styles.sensorLabel}>{state ? `${sensor === "left" ? "L" : "R"} · ${state}` : `${sensor === "left" ? "Left" : "Right"} sensor${occupied[sensor] ? " · occupied" : ""}`}</span>
+      return <div key={sensor} className={`${styles.region} ${editable && selected === sensor ? styles.selected : ""}`} data-sensor={sensor} data-state={state} data-ready={ready} style={{ left: `${corner.x * 100}%`, top: `${corner.y * 100}%`, width: `${r.width * 100}%`, height: `${r.height * 100}%` }}>
+        <span className={styles.sensorLabel}>{state ? `${sensor === "left" ? "L" : "R"} · ${label}` : `${sensor === "left" ? "Left" : "Right"} sensor${occupied[sensor] ? " · occupied" : ""}`}</span>
         {editable && <>
           <button type="button" className={styles.move} aria-label={`Move ${sensor} sensor by dragging; numeric controls below`} onPointerDown={(event) => begin(event, sensor, false)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} tabIndex={-1} />
           <button type="button" className={styles.resize} aria-label={`Resize ${sensor} sensor by dragging; numeric controls below`} onPointerDown={(event) => begin(event, sensor, true)} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end} tabIndex={-1}>↘</button>

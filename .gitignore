@@ -19,6 +19,7 @@
 
 # production
 /build
+/public/cubing-runtime/
 
 # misc
 .DS_Store

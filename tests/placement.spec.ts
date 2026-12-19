@@ -116,7 +116,7 @@ test("natural curvature, moderate tilt, new locations and swapped order permit p
 
 test("fresh calibration is required and only stable open opposing normals produce a reference", () => {
   const detector = createContactClassifier(setup);
-  const flat = createFlatReference(setup.camera);
+  const flat = createFlatReference();
   let timer = initialTimer();
   for (let t = 50; t <= 2000; t += 50) {
     const frame = calibrationObservation(t, t);

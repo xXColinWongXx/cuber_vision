@@ -56,7 +56,7 @@ export function createTrialRecorder(clock = () => performance.now()) {
     if (status.startsWith("Starting")) {
       if (now >= start) {
         const state = timer?.snapshot().timer;
-        if (state?.method === "camera" && (state.phase === "running" || state.phase === "interrupted")) { stop(); return false; }
+        if (state && (state.method !== "camera" || state.phase === "running" || state.phase === "interrupted" || timer?.snapshot().inspection != null)) { stop(); return false; }
         session = timer;
         timer?.setTrace(mark);
         publish("Recording");
