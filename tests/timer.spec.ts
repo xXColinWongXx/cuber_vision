@@ -126,9 +126,9 @@ test("precision starts from confirmed release and allows a continuously observed
 });
 
 test("session completion metadata is unique and idle resets retain results", () => {
-  const session = createTimerSession();
+  const session = createTimerSession(() => 0);
   session.select("keyboard");
-  const t = performance.now() + 100;
+  const t = 100;
   for (const offset of [0, 2000]) {
     session.key("down", t + offset);
     session.tick(t + offset + 510);

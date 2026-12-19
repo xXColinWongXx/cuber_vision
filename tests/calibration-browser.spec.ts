@@ -322,6 +322,7 @@ test("standard live setup, presets and precision switching preserve the worker a
   await page.getByLabel("Sensitivity").selectOption("deliberate");
   await page.getByText("Virtual sensor diagnostics").click();
   await expect(page.getByText(/Mode · standard deliberate/)).toBeVisible();
+  await expect(page.getByText(/0\.25 palms · baseline 0\./)).toHaveCount(2);
   await page.evaluate(() => { Reflect.set(window, "releaseFrames", 1); });
   await expect(page.getByText(/left released · Moved away/).first()).toBeVisible();
   await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
@@ -480,7 +481,7 @@ test("changing camera duration while priming restarts only the hold", async ({ p
   const value = () => progress.evaluate(el => (el as HTMLProgressElement).value);
   await expect.poll(value).toBeGreaterThan(0.2);
   await duration.selectOption("1500");
-  expect(await value()).toBeLessThan(0.2);
+  await expect.poll(value, { timeout: 1000, intervals: [16, 32, 64] }).toBeLessThan(0.2);
   await expect(page.getByRole("status", { name: "Timer status" })).toContainText("armed");
   await expect(duration).toBeDisabled();
   await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
@@ -705,6 +706,11 @@ for (const inspection of [false, true]) test("two camera attempts with inspectio
     await page.getByText(new RegExp("^#" + (index + 1) + " ·")).click();
     await expect(page.getByText(text, { exact: true })).toBeVisible();
   }
+  await expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("2 solves", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-scramble]")).toHaveText("L B");
+  expect(await page.evaluate(() => Reflect.get(window, "cameraTest").calls)).toHaveLength(0);
 });
 
 test.describe("guided camera workspace", () => {
@@ -940,6 +946,12 @@ test.describe("setup recovery", () => {
       }
       await expect(page.getByLabel("Timer status")).toContainText("armed");
       await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+      if (width === 1280) {
+        await expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
+        await page.reload();
+        await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+        await expect(page.getByLabel("Timer status")).toContainText("idle");
+      }
     });
   }
 });

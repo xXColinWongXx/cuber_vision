@@ -27,7 +27,7 @@ test("local browser generation and 2D diagrams for each event", async ({ page })
   expect(errors).toEqual([]);
 });
 
-test("retry, copy, inspect, solve, edit, undo and switch temporary sessions", async ({ page, context }) => {
+test("retry, copy, inspect, solve, edit, undo and restore saved sessions", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   let fail = true;
   await page.route("**/scramble.worker.js", route => {
@@ -71,6 +71,9 @@ test("retry, copy, inspect, solve, edit, undo and switch temporary sessions", as
   page.once("dialog", dialog => dialog.accept());
   await click("Delete session");
   await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Inspection", { exact: true })).toHaveValue("manual");
+  await expect(page.getByRole("button", { name: "Keyboard timing" })).toHaveAttribute("aria-pressed", "true");
 });
