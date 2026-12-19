@@ -155,3 +155,7 @@
 .preferences summary::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 12px 1px 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
 .preferences details[open] > summary::before { transform: rotate(45deg); }
 .preferences fieldset { min-width: 0; }
+.data p { color: var(--muted); max-width: 76ch; margin-block: 8px; }
+.data fieldset { display: flex; gap: 8px; flex-wrap: wrap; }
+.data fieldset p { flex-basis: 100%; color: var(--warning); }
+.data [role=status] { color: var(--foreground); }

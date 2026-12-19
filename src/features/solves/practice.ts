@@ -1,3 +1,4 @@
+import { header, type Change, type Library, type PracticeRepository, type Preferences } from "./repository";
 import type { Solve, Timer } from "../timer/engine";
 
 export const events = {
@@ -6,7 +7,7 @@ export const events = {
 };
 export type Puzzle = keyof typeof events;
 export type Penalty = "none" | "+2" | "DNF";
-type Scramble = { puzzle: Puzzle; text: string };
+export type Scramble = { puzzle: Puzzle; text: string };
 export type Generator = (puzzle: Puzzle) => Promise<string>;
 function browserGenerator(): Generator {
   let worker: Worker | undefined;
@@ -37,13 +38,16 @@ function browserGenerator(): Generator {
 }
 
 export type Result = Omit<Solve, "start" | "stop" | "elapsedMs"> & {
+  createdAt: string; updatedAt: string; position: number;
   sessionId: string; puzzle: Puzzle; scramble: string; generator: string;
   rawMs: number | null; penalty: Penalty; inspectionMs: number | null;
   source: "completed" | "inspection timeout"; inspectionPenalty: Penalty;
 };
-export type Session = { id: string; name: string; puzzle: Puzzle; solves: Result[] };
+export type Session = { id: string; name: string; puzzle: Puzzle; createdAt: string; updatedAt: string; count: number; solves: Result[] };
 type Attempt = Scramble & { id: string; sessionId: string };
 type State = {
+  loading: boolean; storage: "local" | "saving" | "temporary" | "conflict" | "failed";
+  preferences: Preferences;
   sessions: Session[]; active: Session; current: Scramble | null; previous: Scramble | null;
   error: boolean; locked: boolean; undo: { solve: Result; index: number } | null;
 };
@@ -56,23 +60,109 @@ export function effective(solve: Pick<Result, "rawMs" | "penalty">) {
   return solve.rawMs === null || solve.penalty === "DNF" ? null : solve.rawMs + (solve.penalty === "+2" ? 2000 : 0);
 }
 
-export function createPractice(generator: Generator = browserGenerator()) {
-  const initial: Session = { id: "initial", name: "Practice", puzzle: "333", solves: [] };
-  let state: State = { sessions: [initial], active: initial, current: null, previous: null, locked: false, error: false, undo: null };
+function id() {
+  return crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+}
+
+function newSession(puzzle: Puzzle, name: string): Session {
+  const createdAt = new Date().toISOString();
+  return { id: id(), puzzle, name: name.trim().slice(0, 60), createdAt, updatedAt: createdAt, count: 0, solves: [] };
+}
+
+export function createPractice(generator: Generator = browserGenerator(), repository?: PracticeRepository) {
+  const initial: Session = repository
+    ? { id: "", name: "Loading…", puzzle: "333", count: 0, solves: [], createdAt: "", updatedAt: "" }
+    : newSession("333", "Practice");
+  let state: State = { sessions: [initial], active: initial, current: null, previous: null, locked: !!repository,
+    loading: !!repository, storage: "temporary", preferences: { method: "camera", inspection: false, diagram: false },
+    error: false, undo: null };
   const listeners = new Set<() => void>();
   let attempt: Attempt | undefined;
   let spare: Scramble | null = null;
-  let revision = 0, busy = false, sequence = 0;
-  const id = () => crypto.randomUUID?.() ?? String(++sequence);
-  function update(change: Partial<State>) {
+  let revision = 0, busy = false, ready = false, writing = false;
+  let opening: Promise<void> | undefined;
+  const pending: Change[] = [];
+  function publish(change: Partial<State>) {
     state = { ...state, ...change };
     listeners.forEach(listener => listener());
   }
-  function replace(active: Session, change: Partial<State> = {}) {
-    update({ active, sessions: state.sessions.map(s => s.id === active.id ? active : s), ...change });
+  function workspace() {
+    const { active, current, previous, preferences } = state;
+    return { activeId: active.id, current, previous, preferences };
+  }
+  async function flush() {
+    if (!repository || writing || !ready || !pending.length) return;
+    writing = true;
+    if (state.storage !== "saving") publish({ storage: "saving" });
+    try {
+      while (pending.length) {
+        await repository.commit(pending[0]);
+        pending.shift();
+      }
+      publish({ storage: "local" });
+    } catch (error) {
+      publish({ storage: error instanceof Error && error.message === "conflict" ? "conflict" : "failed" });
+    } finally { writing = false; }
+  }
+  function update(change: Partial<State>, mutation: Partial<Change> = {}) {
+    const previous = state;
+    if (!ready || state.storage === "conflict" || !("current" in change || change.active || change.preferences)) return publish(change);
+    const save = (change.storage ?? state.storage) === "local";
+    publish(save ? { ...change, storage: "saving" } : change);
+    const removed = change.sessions && previous.active.id && !state.sessions.some(s => s.id === previous.active.id);
+    pending.push({ workspace: workspace(), session: change.active ? header(change.active) : undefined,
+      removeSession: removed ? previous.active.id : undefined, ...mutation });
+    if (save) queueMicrotask(() => void flush());
+  }
+  function replace(active: Session, change: Partial<State> = {}, mutation: Partial<Change> = {}) {
+    active = { ...active, count: active.solves.length, updatedAt: new Date().toISOString() };
+    update({ active, sessions: state.sessions.map(s => s.id === active.id ? active : s), ...change }, mutation);
+  }
+  function load({ sessions, activeId, current, previous, preferences }: Library) {
+    revision++;
+    spare = null;
+    publish({ sessions, active: sessions.find(s => s.id === activeId)!, current, previous, preferences,
+      undo: null, error: false, locked: false, loading: false, storage: "local" });
+  }
+  async function initialize() {
+    try {
+      const data = await repository!.open();
+      ready = true;
+      if (data) load(data);
+      else {
+        const active = newSession("333", "Practice");
+        update({ active, sessions: [active], locked: false, loading: false, storage: "local" });
+      }
+    } catch {
+      const active = newSession("333", "Practice");
+      publish({ active, sessions: [active], locked: false, loading: false, storage: "temporary" });
+    }
+    void fill();
+  }
+  async function library(loadedOnly = false): Promise<Library> {
+    const snapshot = workspace();
+    const available = loadedOnly ? state.sessions.filter(s => s.solves.length === s.count) : state.sessions;
+    const sessions = await Promise.all(available.map(async s => s.count === s.solves.length ? s :
+      { ...s, solves: await repository!.history(header(s)) }));
+    return { ...snapshot, sessions };
+  }
+  async function importLibrary(data: Library) {
+    if (!repository || state.locked || state.storage !== "local") return false;
+    revision++;
+    publish({ locked: true, loading: true, storage: "saving" });
+    try {
+      await repository.replace(data);
+      load(data);
+      void fill();
+      return true;
+    } catch (error) {
+      publish({ locked: false, loading: false, storage: error instanceof Error && error.message === "conflict" ? "conflict" : "local" });
+      void fill();
+      return false;
+    }
   }
   async function fill() {
-    if (busy || spare || state.error) return;
+    if (state.loading || busy || spare || state.error) return;
     const token = revision, puzzle = state.active.puzzle;
     busy = true;
     try {
@@ -88,30 +178,46 @@ export function createPractice(generator: Generator = browserGenerator()) {
       if (token !== revision || (!spare && !state.current && !state.error)) void fill();
     }
   }
-  function advance(change: Partial<State> = {}) {
+  function advance(change: Partial<State> = {}, mutation: Partial<Change> = {}) {
     const current = spare;
     spare = null;
     if (!state.current) revision++;
-    update({ current, previous: state.current ?? state.previous, error: false, ...change });
+    update({ current, previous: state.current ?? state.previous, error: false, ...change }, mutation);
     void fill();
   }
-  function activate(active: Session, sessions = state.sessions) {
+  async function activate(active: Session, sessions = state.sessions) {
     if (state.locked) return;
     revision++;
     spare = null;
-    update({ active, sessions, previous: null, current: null, undo: null, error: false });
+    if (active.solves.length !== active.count) {
+      publish({ locked: true, loading: true });
+      try {
+        active = { ...active, solves: await repository!.history(header(active)) };
+        sessions = sessions.map(s => s.id === active.id ? active : s);
+      } catch {
+        publish({ locked: false, loading: false, storage: "conflict" });
+        void fill();
+        return;
+      }
+    }
+    update({ active, sessions, loading: false, locked: false, previous: null, current: null, undo: null, error: false });
     void fill();
   }
   function create(puzzle: Puzzle, name: string, sessions = state.sessions) {
     if (state.locked || !name.trim()) return;
-    const active = { id: id(), puzzle, name: name.trim().slice(0, 60), solves: [] };
+    const active = newSession(puzzle, name);
     activate(active, [...sessions, active]);
   }
   return {
     snapshot: () => state,
     attemptId: () => attempt?.id,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    prepare: fill,
+    prepare: () => repository ? opening ??= initialize() : fill(),
+    close: () => repository?.close(),
+    retry: flush, library, importLibrary,
+    preferences(change: Partial<Preferences>) {
+      if (!state.loading) update({ preferences: { ...state.preferences, ...change } });
+    },
     next() { if (!state.locked) advance(); },
     previous() {
       if (state.locked || !state.previous) return;
@@ -139,7 +245,7 @@ export function createPractice(generator: Generator = browserGenerator()) {
     },
     begin() {
       if (attempt) return true;
-      if (!state.current || state.current.puzzle !== state.active.puzzle) return false;
+      if (state.locked || !state.current || state.current.puzzle !== state.active.puzzle) return false;
       attempt = { ...state.current, sessionId: state.active.id, id: id() };
       update({ locked: true });
       return true;
@@ -152,18 +258,23 @@ export function createPractice(generator: Generator = browserGenerator()) {
     finish(timer: Timer, inspectionMs: number | null, timeout = false) {
       if (!attempt || (!timeout && (timer.phase !== "stopped" || !timer.start || !timer.stop))) return;
       const penalty = inspectionPenalty(inspectionMs ?? 0);
+      const createdAt = new Date().toISOString();
+      const position = Math.max(state.active.solves.at(-1)?.position ?? -1, state.undo?.solve.position ?? -1) + 1;
       const solve: Result = { id: attempt.id, sessionId: attempt.sessionId, puzzle: attempt.puzzle,
-        scramble: attempt.text, generator: "cubing@0.66.1", completedAt: new Date().toISOString(),
+        scramble: attempt.text, generator: "cubing@0.66.1", completedAt: createdAt, createdAt, updatedAt: createdAt, position,
         rawMs: timeout ? null : Math.round(timer.stop!.evidence - timer.start!.evidence),
         method: timer.method, detection: timer.detection, valid: true, inspectionMs: inspectionMs === null ? null : Math.round(inspectionMs),
         inspectionPenalty: penalty, penalty, source: timeout ? "inspection timeout" : "completed" };
       attempt = undefined;
-      const active = { ...state.active, solves: [...state.active.solves, solve] };
-      advance({ locked: false, active, sessions: state.sessions.map(s => s.id === active.id ? active : s) });
+      const active = { ...state.active, updatedAt: createdAt, count: state.active.count + 1, solves: [...state.active.solves, solve] };
+      advance({ locked: false, active, sessions: state.sessions.map(s => s.id === active.id ? active : s) }, { insert: solve });
     },
     penalize(solveId: string, penalty: Penalty) {
       if (state.locked) return;
-      replace({ ...state.active, solves: state.active.solves.map(s => s.id === solveId && s.rawMs !== null ? { ...s, penalty } : s) });
+      const solve = state.active.solves.find(s => s.id === solveId);
+      if (!solve || solve.rawMs === null || solve.penalty === penalty) return;
+      const edit = { ...solve, penalty, updatedAt: new Date().toISOString() };
+      replace({ ...state.active, solves: state.active.solves.map(s => s === solve ? edit : s) }, {}, { edit });
     },
     remove(solveId: string) {
       if (state.locked) return;
@@ -171,13 +282,13 @@ export function createPractice(generator: Generator = browserGenerator()) {
       const index = solves.findIndex(s => s.id === solveId);
       if (index < 0) return;
       const [solve] = solves.splice(index, 1);
-      replace({ ...state.active, solves }, { undo: { solve, index } });
+      replace({ ...state.active, solves }, { undo: { solve, index } }, { remove: solveId });
     },
     restore() {
       if (state.locked || !state.undo) return;
       const solves = state.active.solves.slice();
       solves.splice(state.undo.index, 0, state.undo.solve);
-      replace({ ...state.active, solves }, { undo: null });
+      replace({ ...state.active, solves }, { undo: null }, { insert: state.undo.solve });
     },
   };
 }
