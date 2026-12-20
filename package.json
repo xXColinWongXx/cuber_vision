@@ -4,7 +4,9 @@
   "private": true,
   "scripts": {
     "predev": "node scripts/prepare-scrambles.mjs",
-    "dev": "next dev",
+    "dev": "next dev -p 3101",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file=.env.local scripts/migrate.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
@@ -15,18 +17,24 @@
     "prebuild": "pnpm vision:check && node scripts/prepare-scrambles.mjs"
   },
   "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.31",
     "@mediapipe/tasks-vision": "1.3.0",
+    "better-auth": "^1.7.31",
     "cubing": "0.66.1",
+    "drizzle-orm": "^0.45.4",
     "next": "16.5.1",
+    "postgres": "^4.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
