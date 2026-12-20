@@ -136,6 +136,11 @@ export function createTimerSession(clock = () => performance.now(), practice?: P
     snapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     reset, invalidate, cameraLost, inspect,
+    usePractice(next: Practice) {
+      if (practice === next) return;
+      practice = next;
+      reset();
+    },
     inspectionMode(value: InspectionMode) {
       if (inProgress(timer) || inspection !== null || diagnostic) return;
       mode = inspectionModeFor(timer.method, value !== "off");

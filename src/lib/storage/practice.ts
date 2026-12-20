@@ -5,9 +5,9 @@ import type { Result } from "../../features/solves/practice";
 const stores = ["sessions", "solves", "workspace"];
 type Checkpoint = { revision: number; value: Workspace };
 
-function connect() {
+function connect(owner: string | null) {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("cuber_vision.practice", 2);
+    const request = indexedDB.open(owner ? "cuber_vision.practice.user." + owner : "cuber_vision.practice", 2);
     let blocked = false;
     request.onblocked = () => { blocked = true; reject(Error("blocked")); };
     request.onerror = () => reject(request.error);
@@ -47,7 +47,7 @@ async function history(store: IDBObjectStore, session: Header) {
   return validateHistory(session, rows);
 }
 
-export function browserPractice(): PracticeRepository {
+export function browserPractice(owner: string | null = null): PracticeRepository {
   let db: IDBDatabase | undefined;
   let revision = 0;
 
@@ -80,7 +80,7 @@ export function browserPractice(): PracticeRepository {
 
   return {
     async open() {
-      db = await connect();
+      db = await connect(owner);
       return transaction("readonly", async tx => {
         const solves = tx.objectStore("solves");
         const [record, headers, count, keys]: [Checkpoint | undefined, Header[], number, number] = await Promise.all([
