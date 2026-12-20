@@ -1,7 +1,7 @@
 import { storageMessage } from "./data-settings";
 import Link from "next/link";
 import { Icon } from "./icon";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { effective, events, type Practice, type Puzzle, type Result } from "../solves/practice";
 import { statistics } from "../solves/statistics";
 import { formatTime } from "../timer/engine";
@@ -55,8 +55,8 @@ function SessionEditor({ practice, book }: Props) {
   </>;
 }
 
-export function PracticeControls({ practice, book, show, setShow, settings, openSettings }: Props & {
-  show: boolean; setShow: (value: boolean) => void; settings: boolean; openSettings: () => void;
+export function PracticeControls({ practice, book, show, setShow, settings, openSettings, account, switching }: Props & {
+  switching: boolean; account: ReactNode; show: boolean; setShow: (value: boolean) => void; settings: boolean; openSettings: () => void;
 }) {
   const [copied, setCopied] = useState("");
   const { current, locked, active } = book;
@@ -76,18 +76,19 @@ export function PracticeControls({ practice, book, show, setShow, settings, open
           </svg>Cuber Vision
         </Link>
       </nav>
-    <div className={styles.selection}>
+    {!switching && <div className={styles.selection}>
       <select aria-label="Puzzle" value={active.puzzle} disabled={locked} onChange={e => practice.puzzle(e.target.value as Puzzle)}>
         {Object.entries(events).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select>
       <select aria-label="Practice session" value={active.id} disabled={locked} onChange={e => practice.select(e.target.value)}>
         {book.loading ? <option value={active.id}>Loading…</option> : book.sessions.map(s => <option key={s.id} value={s.id}>{s.name} · {events[s.puzzle]} ({s.count})</option>)}
       </select>
-      <SessionEditor practice={practice} book={book} />
-    </div>
+      <SessionEditor key={active.id} practice={practice} book={book} />
+    </div>}
       <button id="workspace-settings" aria-expanded={settings} aria-controls="preferences" onClick={openSettings} className={styles.settingsLink}><Icon name="settings" /> Settings</button>
+      {account}
     </header>
-    <div className={styles.context}>
+    {!switching && <div className={styles.context}>
     <h1 className="sr-only">Solving workspace</h1>
     <div className={styles.scramble}>
       <span className={styles.kicker}><Icon name="shuffle" /> Scramble</span>
@@ -100,7 +101,7 @@ export function PracticeControls({ practice, book, show, setShow, settings, open
       </div>
     </div>
     {show && current && <Diagram current={current} />}
-  </div></>;
+  </div>}</>;
 }
 
 function display(value?: number | null) {

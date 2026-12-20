@@ -1,9 +1,11 @@
 "use client";
 
+import { AccountControl } from "../account/account-control";
+import { useIdentity } from "../account/use-identity";
 import { PracticeControls, SessionHistory } from "./practice-controls";
 import { browserPractice } from "../../lib/storage/practice";
 import { DataSettings } from "./data-settings";
-import { createPractice } from "../solves/practice";
+import { createPractice, type Practice } from "../solves/practice";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CameraPreview } from "@/features/camera/camera-preview";
 import { defaultHolds, durations, formatTime, primingProgress, inProgress, type Timer } from "../timer/engine";
@@ -140,20 +142,26 @@ function TimingDetails({ session }: { session: TimerSession }) {
 }
 
 export function SolvingWorkspace() {
-  const [practice] = useState(() => createPractice(undefined, browserPractice()));
+  const accounts = useIdentity();
+  const owner = accounts.identity?.user?.id ?? null;
+  const [scope, setScope] = useState(() => ({ owner: undefined as string | null | undefined, recovery: new Map<string | null, Practice>(), practice: createPractice(undefined, browserPractice()) }));
+  const { practice } = scope;
+  const identified = !!accounts.identity;
   useEffect(() => {
+    if (!identified) return;
     void practice.prepare();
     const close = (event: PageTransitionEvent) => { if (!event.persisted) practice.close(); };
     window.addEventListener("pagehide", close);
     return () => window.removeEventListener("pagehide", close);
-  }, [practice]);
+  }, [practice, identified]);
   const book = useSyncExternalStore(practice.subscribe, practice.snapshot, practice.snapshot);
   useEffect(() => {
-    if (book.storage === "local" || book.loading || (book.storage === "temporary" && !book.sessions.some(s => s.count))) return;
+    const hasRecovery = [...scope.recovery.values()].some(store => store.snapshot().sessions.some(s => s.count));
+    if (!hasRecovery && (book.storage === "local" || book.loading || (book.storage === "temporary" && !book.sessions.some(s => s.count)))) return;
     function warn(event: BeforeUnloadEvent) { event.preventDefault(); }
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [book.storage, book.loading, book.sessions]);
+  }, [book.storage, book.loading, book.sessions, scope.recovery]);
   const [session] = useState(() => createTimerSession(undefined, practice));
   const { timer, inspection, mode, diagnostic, holds, settings } = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   useTimerInput(session);
@@ -164,6 +172,18 @@ export function SolvingWorkspace() {
   }, [session, timer.phase]);
   const holdMs = holds[timer.method];
   const busy = inProgress(timer) || inspection !== null || diagnostic;
+  const switching = identified && owner !== scope.owner;
+  if (switching && !busy && (scope.owner === undefined || !book.loading) && book.storage !== "saving") {
+    const recovery = new Map(scope.recovery);
+    if (scope.owner !== undefined && book.storage !== "local") recovery.set(scope.owner, practice);
+    const next = recovery.get(owner) ?? createPractice(undefined, browserPractice(owner));
+    recovery.delete(owner);
+    setScope({ owner, practice: next, recovery });
+  }
+  useLayoutEffect(() => {
+    session.usePractice(practice);
+    return () => { if (practice.snapshot().storage === "local") practice.close(); };
+  }, [practice, session]);
   const audio = useRef<AudioContext | null>(null);
   useEffect(() => () => { session.warnings(); void audio.current?.close(); }, [session]);
   const [audioError, setAudioError] = useState(false);
@@ -231,7 +251,7 @@ export function SolvingWorkspace() {
   }
   return (
     <main id="workspace" className={styles.workspace} tabIndex={-1}>
-      <PracticeControls practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
+      <PracticeControls switching={switching} account={<AccountControl {...accounts} disabled={busy || switching || book.storage === "saving"} pause={session.editing} />} practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
       <div className={styles.practiceSurface}>
         <section id="timer-panel" className={styles.timer} aria-labelledby="timer-heading" data-phase={timer.phase} data-inspection-ready={inspectionReady}>
           <h2 id="timer-heading" className="sr-only">Timer</h2>
@@ -274,7 +294,7 @@ export function SolvingWorkspace() {
         <CameraPreview cameraHold={holds.camera} timer={session} hands={hands} devices={devices} sensorsPanel={sensorsPanel}
           advanced={advanced} onSetup={setSetup} cameraSettings={() => preferences(true, "camera-settings")} />
       </div>
-      <SessionHistory key={book.active.id} practice={practice} book={book} />
+      {!switching && <SessionHistory key={book.active.id} practice={practice} book={book} />}
       <section id="preferences" aria-label="Settings" className={styles.preferences} hidden={!panel} tabIndex={-1}
         onKeyDown={event => { if (event.key === "Escape") preferences(false); }}>
         <div className={styles.panelTitle}><h2>Settings</h2><button onClick={() => preferences(false)}><Icon name="close"/>Close settings</button></div>
@@ -316,7 +336,7 @@ export function SolvingWorkspace() {
             <label><input type="checkbox" checked={diagram} onChange={event => setDiagram(event.target.checked)} />Scramble diagram</label>
           </section>
         </div>
-        <DataSettings practice={practice} book={book} busy={busy} onRestore={() => session.reset()} />
+        {!switching && <DataSettings key={scope.owner ?? "guest"} practice={practice} book={book} busy={busy} onRestore={() => session.reset()} />}
         <section><h3>Advanced diagnostics</h3>
           <details className={styles.diagnostics} onToggle={event => setInspect(event.currentTarget.open)}>
             <summary>Timer diagnostics</summary>
