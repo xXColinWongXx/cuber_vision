@@ -1,0 +1,18 @@
+.trigger { color: var(--accent); padding-inline: 10px; }
+.dialog { width: min(92vw, 26rem); overflow-wrap: anywhere; }
+.dialog[open], .dialog fieldset { display: grid; gap: 14px; min-width: 0; }
+.dialog h2 { font-size: 24px; font-weight: 620; letter-spacing: -.025em; outline: none; }
+.dialog p, .dialog small { color: var(--muted); }
+.dialog fieldset label { display: block; }
+.dialog input:not([type=checkbox]) { display: block; width: 100%; min-height: 42px; margin-top: 5px; font-size: 16px; }
+.dialog fieldset button { min-height: 40px; }
+.dialog [role=alert], .dialog .danger { color: var(--error); }
+.dialog [role=status] { color: var(--accent); }
+.dialog [role=status]:empty { display: none; }
+.password { display: flex; gap: 6px; align-items: end; }
+.password input { min-width: 0; }
+.password button { flex: none; white-space: nowrap; }
+@media (max-width: 25rem) {
+  .trigger { font-size: 13px; padding-inline: 6px; }
+  .dialog { padding: 18px; }
+}
