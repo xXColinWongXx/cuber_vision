@@ -1,7 +1,7 @@
 import { camera, initialTimer, maxAge, stallMs, type Timer } from "../timer/engine";
 import type { TimerSession } from "../timer/session";
 import type { ContactObservation } from "../vision/contact";
-import { sensorIssue, type Reference } from "../vision/placement";
+import { fitIssue, type Reference } from "../vision/placement";
 import { compatible, createFlatReference } from "./flat-reference";
 import { sensors, type Regions, type Sensor } from "./geometry";
 import { cameraChanged, type CameraConfiguration, type CalibrationProfile } from "./profile";
@@ -14,8 +14,9 @@ export const flatKey = "cuber_vision.flat.v1";
 
 function rejection(test: Timer) {
   const reason = test.reason || test.motion?.rejection || test.readiness;
-  if (/tilted|inverted/.test(reason)) return "Flatten both palms before returning.";
-  if (/curled/.test(reason)) return "Open your fingers naturally.";
+  if (/finger depth|uncertain/.test(reason)) return "Show both hands in their captured resting position.";
+  if (/edge-on|tilted|inverted/.test(reason)) return "Flatten both palms before returning.";
+  if (/curled/.test(reason)) return "Relax your fingers.";
   if (/area|outside|No palm/.test(reason)) return "Move both palms fully inside their zones.";
   if (/scale/.test(reason)) return "Return to the same height as your starting position.";
   if (/Moving through/.test(reason)) return "Rest both hands instead of passing through the zones.";
@@ -37,6 +38,7 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     try {
       const data = memory?.profile === profile && !cameraChanged(memory.camera, config) ? memory
         : JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(flatKey) ?? "null");
+      if (data?.reference && !compatible(data.reference)) warning = "Saved hand reference is incompatible. Repeat capture.";
       if (data?.reference && compatible(data.reference) && (!precision || data.profile !== "standard")) {
         if (cameraChanged(data.camera, config)) warning = "Camera changed. Check framing, sensors and flat hands again.";
         else if (data.regions && (JSON.stringify(data.regions) !== JSON.stringify(regions) || data.profile !== profile))
@@ -48,14 +50,15 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
       }
     } catch { warning = "Saved setup unavailable. Check your camera and hands again."; }
   }
-  const sampler = createFlatReference();
+  const sampler = createFlatReference(config.height / config.width);
   let fit = false, visible = false;
   let deadline = 0, last = 0, since = 0;
   let test = initialTimer();
   let error = "";
-  function fail(reason: string) {
+  function fail(reason: string, phase = test.phase) {
+    const step = phase === "running" ? "Return" : phase === "armed" ? "Lift" : phase === "priming" ? "Hold" : "Placement";
+    error = stage === "testing" ? step + " · " + reason : reason;
     stage = "failure";
-    error = reason;
     sampler.reset();
   }
   function action(value: SetupAction, now: number) {
@@ -96,10 +99,8 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     if (time < since) return;
     if (!discontinuity && now >= time && now - time <= maxAge) {
       visible ||= twoHands;
-      fit ||= pair.left.placement?.id !== pair.right.placement?.id && pair.left.placement?.label !== pair.right.placement?.label && sensors.every(side => {
-        const issue = sensorIssue(pair[side], time);
-        return !issue || issue === "Capture flat hands" || issue === "hand differs from reference" || issue === "palm tilted or inverted";
-      });
+      fit ||= pair.left.placement?.id !== pair.right.placement?.id && pair.left.placement?.label !== pair.right.placement?.label &&
+        sensors.every(side => !fitIssue(pair[side], time));
     }
     if (stage === "waiting" || stage === "sampling") {
       if (discontinuity || time > now || now - time > maxAge) {
@@ -117,7 +118,7 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
       const { holds, settings } = session.snapshot();
       test = camera(test, pair, pair.left.mode, time, now, holds.camera, config.height / config.width, settings);
       if (test.phase === "stopped") stage = "passed";
-      else if (test.phase === "interrupted" || (before === "armed" && test.phase === "idle")) fail(rejection(test));
+      else if (test.phase === "interrupted" || (before === "armed" && test.phase === "idle")) fail(rejection(test), before);
       else if (before !== test.phase && (test.phase === "armed" || test.phase === "running")) deadline = now + 15000;
     }
   }
@@ -135,5 +136,5 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     visible = fit = false;
     if (["countdown", "waiting", "sampling", "testing"].includes(stage)) fail("Tracking stopped. Resume tracking and retry.");
   }
-  return { snapshot, action, observe, tick, interrupt, result, verified: () => stage === "verified", complete() { if (result()) stage = "verified"; }, reference: () => reference };
+  return { snapshot, testPhase: () => test.phase, action, observe, tick, interrupt, result, verified: () => stage === "verified", complete() { if (result()) stage = "verified"; }, reference: () => reference };
 }
