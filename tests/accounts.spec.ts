@@ -14,6 +14,10 @@ const registration = { ...credentials, name: "Test Solver" };
 
 test("missing, weak and unsafe configuration stays guest-only", async () => {
   const env = { DATABASE_URL: database, BETTER_AUTH_URL: origin, BETTER_AUTH_SECRET: secret };
+  const pooled = database.replace("fixture.", "fixture-pooler.");
+  expect(configuration({ ...env, DATABASE_URL_POOLED: pooled })?.database).toBe(pooled);
+  expect(configuration({ ...env, DATABASE_URL_POOLED: "" })?.database).toBe(database);
+  expect(configuration({ ...env, DATABASE_URL_POOLED: "invalid" })).toBeNull();
   expect(configuration(env)?.google).toBeUndefined();
   expect(configuration({ ...env, GOOGLE_CLIENT_ID: "incomplete" })?.google).toBeUndefined();
   for (const patch of [{ DATABASE_URL: "" }, { BETTER_AUTH_SECRET: "short" }, { BETTER_AUTH_URL: origin + "/path" },
