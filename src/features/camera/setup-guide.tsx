@@ -72,7 +72,7 @@ export function SetupGuide({ state, standard, connected, error, snapshot: s, mes
     {fitting && <><h3>Fit both sensors</h3><p>Drag one zone under each resting palm. Drag the corner to resize. Leave a gap and fit each whole palm inside.</p>
       <p>Rest both hands together to check the fit. New zones need a fresh capture and timing test.</p>
       <HandStatus messages={messages}/>
-      <p role="status">{s?.fit ? "✓ Both palms fit these zones." : "Waiting for one open palm in each zone."}</p></>}
+      <p role="status">{s?.fit ? "✓ Both palms fit these zones." : "Waiting for one palm in each zone."}</p></>}
     {(fitting || precision) && children}
     {connected && s && !positioning && !fitting && !precision && <TimingSteps s={s} messages={messages} act={act} finish={finish}/>}
     {connected && !positioning && !s?.capturing && s?.stage !== "testing" && <button className="quiet" onClick={s?.stage === "passed" ? () => act("cancel") : back}>Back</button>}
@@ -89,7 +89,7 @@ function TimingSteps({ s, messages, act, finish }: Pick<Props, "messages" | "act
   return <>
     <h3>{testing || passed ? "Timing check" : s.capturing ? "Flat hands" : instruction(s)}</h3>
     {s.stage === "capture" && <>
-      <p>Start the countdown, then rest both hands palm down inside the zones. Keep fingers open and still for half a second.</p>
+      <p>Start the countdown, then rest both hands palm down inside the zones. Hold still for half a second. Fingers can stay together.</p>
       <label><input type="checkbox" checked={audio.enabled} onChange={event => void audio.enable(event.target.checked)}/> Audible cues</label>
       {audio.message && <p>{audio.message}</p>}
       <button className="primary" onClick={() => act("capture")}>Capture flat hands</button>
