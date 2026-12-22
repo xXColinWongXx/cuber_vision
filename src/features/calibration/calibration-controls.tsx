@@ -1,5 +1,7 @@
+import { useEffect, useRef, useState } from "react";
+import { thresholds } from "../vision/placement-diagnostics";
 import { createPortal } from "react-dom";
-import { openHand, placementIssue, tiltLimit, minimumArea } from "../vision/placement";
+import { anatomy, areaOptions, placementIssue, tiltLimit } from "../vision/placement";
 import { useCaptureAudio } from "./use-capture-audio";
 import type { CalibrationState, createCalibrationController } from "./calibration-controller";
 import { sensors, type Region } from "./geometry";
@@ -68,7 +70,7 @@ export function CalibrationControls({ advanced, locked, timing, cameraHold, tria
         <details>
           <summary>Placement and motion</summary>
           <label>Minimum palm area <select value={state.settings.placement ?? virtualLimits.placement} onChange={event => onSettings({ placement: Number(event.target.value) })}>
-            {[0.9, 0.93, 0.95].map(value => <option key={value} value={value}>{value * 100}%</option>)}
+            {areaOptions.map(value => <option key={value} value={value}>{value * 100}%</option>)}
           </select></label>
           <label>Settling tolerance <select value={state.settings.tolerance ?? virtualLimits.tolerance} onChange={event => onSettings({ tolerance: Number(event.target.value) })}>
             {[0.08, 0.1, 0.12].map(value => <option key={value} value={value}>{value} palm widths</option>)}
@@ -141,22 +143,68 @@ export function CalibrationControls({ advanced, locked, timing, cameraHold, tria
   </section>;
 }
 
-function Diagnostics({ contact, sensitivity }: { contact: Snapshot; sensitivity: Sensitivity }) {
+export function Diagnostics({ contact, sensitivity, stage }: { contact: Snapshot; sensitivity: Sensitivity; stage?: string }) {
+  const [message, setMessage] = useState("");
+  const [frozen, setFrozen] = useState<Snapshot | null>(null);
+  const [pending, setPending] = useState(false);
+  const latest = useRef(contact);
+  useEffect(() => { latest.current = contact; }, [contact]);
+  useEffect(() => {
+    if (!pending) return;
+    const timeout = setTimeout(() => {
+      setFrozen(latest.current);
+      setPending(false);
+    }, 3000);
+    return () => clearTimeout(timeout);
+  }, [pending]);
+  contact = frozen ?? contact;
+  const { diagnosis, transition } = contact;
+  const data = () => JSON.stringify({ stage, diagnosis, transition, thresholds }, (_, value) =>
+    typeof value === "number" ? Number(value.toFixed(4)) : value, 2);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(data());
+      setMessage("Snapshot copied");
+    } catch {
+      setMessage("Clipboard unavailable. Select the snapshot below.");
+    }
+  }
   const mode = contact.reading.left.mode;
   const standard = mode === "standard";
   return <details className={styles.diagnostics}>
       <summary>{standard ? "Virtual sensor diagnostics" : "Estimated contact diagnostics"}</summary>
+      <button type="button" disabled={pending} onClick={() => {
+        setMessage("");
+        if (frozen) setFrozen(null);
+        else setPending(true);
+      }}>{frozen ? "Resume live readings" : pending ? "Freezing in 3 seconds…" : "Freeze in 3 seconds"}</button>
+      <button type="button" disabled={pending} onClick={copy}>Copy diagnostic snapshot</button>
+      {message && <span role="status">{message}</span>}
+      {message.startsWith("Clipboard") && <textarea readOnly aria-label="Diagnostic snapshot" value={data()}/>}
+      <p>Stage · {stage} {diagnosis.stage} · {diagnosis.phase} · hold {diagnosis.holdMs} ms · frame to result {diagnosis.frameToResultMs.toFixed(1)} ms
+        <br/>{diagnosis.setupReason || diagnosis.reason || diagnosis.readiness}
+        <br/>Palm opposition {diagnosis.opposition?.toFixed(1) ?? "—"}° ≥ {anatomy.opposition}° during capture · {standard ? "drift ≤ settling tolerance" : "step ≤ " + thresholds.captureLimits.step + " widths"}
+        <br/>Last transition · {transition?.stage} {transition?.phase} at {transition?.now.toFixed()} ms</p>
       <p>Mode · {mode} {standard && sensitivity}</p>
-      <p>Placement · {placementIssue(contact.reading, contact.reading.left.observedAtMs ?? -1, contact.now) || "eligible pair"}</p>
+      {!contact.capturing && <p>Placement · {placementIssue(contact.reading, contact.reading.left.observedAtMs ?? -1, contact.now, diagnosis.phase === "running" ? diagnosis.left.minimumPercent / 100 : undefined) || "eligible pair"}</p>}
       {sensors.map(sensor => {
         const item = contact.reading[sensor], m = item.metrics, p = item.placement;
+        const d = diagnosis[sensor];
         return <p key={sensor}>
           <strong>{sensor}</strong> · raw {item.raw} · stable {item.stable} · {item.phase} · {item.reason} · {item.fresh ? "fresh" : "stale or unavailable"} · {m ? "assigned" : "unassigned"}
           {item.candidates?.map(c => <span key={c.id}> · hand #{c.id} hull {(100 * c.area).toFixed(1)}% · centroid {c.inside ? "inside" : "outside"}</span>)}
-          {p && item.feature ? <> · hand #{p.id} {p.label} · bilateral {p.assigned ? "unique" : "invalid"}
-            {" "}· centroid {p.inside ? "inside" : "outside"} · hull {(item.feature.area * 100).toFixed(1)}% {item.feature.area >= Math.max(minimumArea, item.motion?.entry ?? minimumArea) ? "pass" : "fail"}
-            {" "}· reference {p.deviation === null ? "missing" : p.matched ? "matched" : "different hand"} · tilt {p.deviation === null ? "—" : p.deviation.toFixed(1) + "° " + (p.deviation <= tiltLimit ? "pass" : "fail")}
-            {" "}· finger curl {p.curls.map(n => n.toFixed()).join("/")}° · {p.extended}/4 extended · {openHand(p) ? "open" : "folded"}</> : " · no valid 3D assignment"}
+          {p && item.feature ? <> · hand #{p.id} {p.label} · assignment {p.assigned ? "unique" : "invalid"}
+            {" "}· centroid {p.inside ? "inside" : "outside"} · hull {(item.feature.area * 100).toFixed(1)}% ≥ {d.minimumPercent.toFixed()}%
+            <br/>Absolute · facing {p.facing?.toFixed(2)} ≥ {anatomy.facing} · {p.extended}/4 extended ≥ {anatomy.fingers}
+            {p.fingers?.map((f, i) => <span key={i}><br/>{["Index","Middle","Ring","Little"][i]} · {f.extended ? "pass" : "check"}
+              {" "}· PIP/DIP bend {f.pip.toFixed()}°/{f.dip.toFixed()}° · total {p.curls[i].toFixed()}° ≤ {anatomy.curl}°
+              {" "}· reach {f.reach.toFixed(2)} ≥ {anatomy.reach} · forward {f.forward.toFixed(2)} ≥ {anatomy.forward}
+              {" "}· |depth| {Math.abs(f.depth).toFixed(2)} ≤ {anatomy.depth}</span>)}
+            <br/>Reference · {p.deviation === null ? "missing" : p.matched ? "matched hand" : "different hand"} · tilt {p.deviation?.toFixed(1) ?? "—"}° ≤ {tiltLimit}°
+            {p.similarity && <> · depth error / tolerance {p.similarity.map(n => n.toFixed(2)).join(" / ")} ≤ 1</>}</> : " · no valid 3D assignment"}
+          <br/>Handedness score {d.handednessScore?.toFixed(2) ?? "—"} ≥ {anatomy.handedness} · age limit {d.maxAgeMs} ms · step {d.step?.toFixed(3) ?? "—"}
+          <br/>Placement · {d.blocker || "eligible"} · {d.motion?.reason}
+          {d.motion && <> · displacement {d.motion.displacement.toFixed(3)} or expansion {d.motion.expansion.toFixed(3)} ≥ {d.motion.required.toFixed(3)} · retreat {d.motion.retreat.toFixed(3)} ≥ {thresholds.motionLimits.retreat}</>}
           {item.separation !== null && <> · separation {item.separation.toFixed(2)}</>}
           {item.evidenceAtMs !== null && <> · evidence {Math.round(item.evidenceAtMs)} ms</>}
           {item.confirmedAtMs !== null && <> · confirmed {Math.round(item.confirmedAtMs)} ms</>}
@@ -167,7 +215,7 @@ function Diagnostics({ contact, sensitivity }: { contact: Snapshot; sensitivity:
               · entry / retain {(100 * item.motion.entry).toFixed()}% / {(100 * item.motion.retain).toFixed()}% · settle ≤ {item.motion.tolerance} for {virtualLimits.dwell} ms
               · travel {item.motion.travel.toFixed(2)} / {item.motion.departure} palms · baseline {item.motion.baseline ? [item.motion.baseline.x, item.motion.baseline.y, item.motion.baseline.width].map(v => v.toFixed(3)).join(", ") : "unset"}
             </>}
-            {m.rest !== undefined && <> · rest {m.rest.toFixed(2)} · hover {m.hover?.toFixed(2)}</>}</>}
+            {m.rest !== undefined && <> · rest {m.rest.toFixed(2)} · hover {m.hover?.toFixed(2)} · enter ≤ {thresholds.contactDefaults.enter}, retain ≤ {thresholds.contactDefaults.hold}, margin ≥ {thresholds.contactDefaults.margin}</>}</>}
         </p>;
       })}
       {contact.history.length > 0 && <strong>Recent changes · page clock</strong>}

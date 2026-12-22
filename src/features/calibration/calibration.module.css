@@ -160,6 +160,8 @@
 }
 
 .diagnostics {
+  overflow-wrap: anywhere;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   font-size: 0.8rem;
