@@ -1,8 +1,9 @@
 export function configuration(env: Record<string, string | undefined>) {
-  const { DATABASE_URL, BETTER_AUTH_URL, BETTER_AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = env;
-  if (!DATABASE_URL || !BETTER_AUTH_URL || !BETTER_AUTH_SECRET) return null;
+  const { BETTER_AUTH_URL, BETTER_AUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET } = env;
+  const connection = env.DATABASE_URL_POOLED || env.DATABASE_URL;
+  if (!connection || !BETTER_AUTH_URL || !BETTER_AUTH_SECRET) return null;
   try {
-    const database = new URL(DATABASE_URL);
+    const database = new URL(connection);
     const app = new URL(BETTER_AUTH_URL);
     const local = ["localhost", "127.0.0.1"].includes(app.hostname) && env.NODE_ENV !== "production";
     if (!["postgres:", "postgresql:"].includes(database.protocol) || !database.hostname.endsWith(".neon.tech") ||
