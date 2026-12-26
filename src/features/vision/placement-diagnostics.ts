@@ -26,7 +26,7 @@ export function describeFrame(pair: Record<Sensor, ContactObservation>, setup: S
     const blocker = (setup.capturing ? fit || absolute : sensorIssue(item, time, threshold)) ||
       (item.mode === "precision" && (running || setup.capturing) && !item.restMatch ? item.reason : "");
     return {
-      sensor: side, fresh: item.fresh, ageMs: time < 0 ? null : now - time, maxAgeMs: item.mode === "precision" ? contactDefaults.ageMs : maxAge,
+      sensor: side, capture: setup.capturing ? setup.stability[side] : undefined, fresh: item.fresh, ageMs: time < 0 ? null : now - time, maxAgeMs: item.mode === "precision" ? contactDefaults.ageMs : maxAge,
       handednessScore: item.handednessScore, label: p?.label, assigned: p?.assigned, inside: p?.inside, candidates: item.candidates,
       areaPercent: f && f.area * 100, minimumPercent: areaRequired(item, threshold) * 100,
       facing: p?.facing, extended: p?.extended, absolute, fingers: p?.fingers, curlDegrees: p?.curls,
@@ -41,7 +41,7 @@ export function describeFrame(pair: Record<Sensor, ContactObservation>, setup: S
   }
   const { rejected } = session.diagnostics();
   return {
-    now, frameToResultMs: latency, mode: left.mode, stage: setup.stage, progress: setup.progress,
+    now, frameToResultMs: latency, mode: left.mode, stage: setup.stage, progress: setup.progress, samples: setup.samples,
     calibrated: setup.calibrated, setupReason: setup.reason, phase: timer.phase, method: timer.method,
     inspection: live.inspection, holdMs: live.holds.camera, blocked: timer.blocked, readiness: timer.readiness,
     reason: timer.reason || timer.motion?.rejection, rejected: testing ? undefined : rejected,
