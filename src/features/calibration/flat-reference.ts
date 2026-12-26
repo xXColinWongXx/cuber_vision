@@ -35,10 +35,16 @@ export function createFlatReference(aspect = 1) {
   let mean: Reference | undefined;
   const samples: Record<Sensor, number[][]> = { left: [], right: [] };
   const origins: Partial<Record<Sensor, Point & { width: number }>> = {};
+  let stability: Partial<Record<Sensor, { drift: number; rotation: number; labelChanged: boolean }>> = {};
   let reason = "";
-  function reset(message = "") { mean = undefined; samples.left.length = samples.right.length = count = 0; reason = message; }
+  function reset(message = "") {
+    mean = undefined;
+    samples.left.length = samples.right.length = count = 0;
+    reason = message;
+  }
   function reject(message: string) { reset(message); return false; }
   function add(pair: Record<Sensor, ContactObservation>, time: number) {
+    stability = {};
     if (!Number.isFinite(time) || time <= previous) return reject("Waiting for a new observation.");
     if (time - previous > captureLimits.gapMs) reset();
     previous = time;
@@ -59,10 +65,12 @@ export function createFlatReference(aspect = 1) {
       const drift = distance(origin, feature, aspect) / origin.width;
       const motion = pair[side].motion;
       const moving = motion ? drift > motion.tolerance || motion.peak > motion.tolerance : feature.step > captureLimits.step;
-      if (feature.reacquired || moving ||
-          (mean && (mean[side].label !== flat.label || degrees(mean[side].normal, flat.normal) > captureLimits.rotation))) {
+      const rotation = mean ? degrees(mean[side].normal, flat.normal) : 0;
+      const labelChanged = !!mean && mean[side].label !== flat.label;
+      stability[side] = { drift, rotation, labelChanged };
+      if (labelChanged) return reject(hand + " hand identity changed. Keep both hands visible.");
+      if (feature.reacquired || moving || rotation > captureLimits.rotation)
         return reject("Keep your " + side + " palm flat and still.");
-      }
     }
     const sample = { left: pair.left.flat!, right: pair.right.flat! };
     if (!compatible(sample) || pair.left.placement!.id === pair.right.placement!.id)
@@ -85,5 +93,5 @@ export function createFlatReference(aspect = 1) {
     return true;
   }
   return { add, reset, read: () => saved,
-    status: () => ({ count, reason, progress: count ? Math.min(1, count / captureLimits.samples, (previous - start) / captureLimits.durationMs) : 0 }) };
+    status: () => ({ count, reason, stability, progress: count ? Math.min(1, count / captureLimits.samples, (previous - start) / captureLimits.durationMs) : 0 }) };
 }

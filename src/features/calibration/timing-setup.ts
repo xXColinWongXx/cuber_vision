@@ -124,7 +124,7 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
   }
   function snapshot(now: number) {
     const sample = sampler.status();
-    return { stage, visible, fit, warning, calibrated: !!reference, capturing: ["countdown", "waiting", "sampling"].includes(stage),
+    return { stage, visible, fit, warning, stability: sample.stability, samples: sample.count, calibrated: !!reference, capturing: ["countdown", "waiting", "sampling"].includes(stage),
       countdown: stage === "countdown" ? Math.ceil((deadline - now) / 1000) : 0, progress: sample.progress,
       reason: error || (stage === "testing" ? rejection(test) : sample.reason), test };
   }
