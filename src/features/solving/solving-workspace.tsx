@@ -32,8 +32,20 @@ function Clock({ timer, session }: { timer: Timer; session: TimerSession }) {
         : remaining <= -2000 ? "DNF" : remaining <= 0 ? "+2" : formatTime(Math.ceil(remaining / 10) * 10);
       frame = requestAnimationFrame(paint);
     };
-    paint();
-    return () => cancelAnimationFrame(frame);
+    function refresh() {
+      cancelAnimationFrame(frame);
+      if (!document.hidden) paint();
+    }
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [start, timer.phase, session, inspection]);
   const elapsed = start !== undefined && timer.stop ? timer.stop.evidence - start : 0;
   return <p key={timer.phase + inspection} ref={display} className={styles.time} role="timer">{timer.reason === "Inspection DNF" ? "DNF" : formatTime(Math.round(elapsed))}</p>;
