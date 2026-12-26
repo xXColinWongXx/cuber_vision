@@ -143,12 +143,13 @@ export function CalibrationControls({ advanced, locked, timing, cameraHold, tria
   </section>;
 }
 
-export function Diagnostics({ contact, sensitivity, stage }: { contact: Snapshot; sensitivity: Sensitivity; stage?: string }) {
+export function Diagnostics({ contact: live, sensitivity, stage }: { contact: Snapshot; sensitivity: Sensitivity; stage?: string }) {
   const [message, setMessage] = useState("");
   const [frozen, setFrozen] = useState<Snapshot | null>(null);
+  const [fallback, setFallback] = useState("");
   const [pending, setPending] = useState(false);
-  const latest = useRef(contact);
-  useEffect(() => { latest.current = contact; }, [contact]);
+  const latest = useRef(live);
+  useEffect(() => { latest.current = live; }, [live]);
   useEffect(() => {
     if (!pending) return;
     const timeout = setTimeout(() => {
@@ -157,15 +158,17 @@ export function Diagnostics({ contact, sensitivity, stage }: { contact: Snapshot
     }, 3000);
     return () => clearTimeout(timeout);
   }, [pending]);
-  contact = frozen ?? contact;
+  const contact = frozen ?? live;
   const { diagnosis, transition } = contact;
   const data = () => JSON.stringify({ stage, diagnosis, transition, thresholds }, (_, value) =>
     typeof value === "number" ? Number(value.toFixed(4)) : value, 2);
   async function copy() {
     try {
       await navigator.clipboard.writeText(data());
+      setFallback("");
       setMessage("Snapshot copied");
     } catch {
+      setFallback(data());
       setMessage("Clipboard unavailable. Select the snapshot below.");
     }
   }
@@ -175,12 +178,13 @@ export function Diagnostics({ contact, sensitivity, stage }: { contact: Snapshot
       <summary>{standard ? "Virtual sensor diagnostics" : "Estimated contact diagnostics"}</summary>
       <button type="button" disabled={pending} onClick={() => {
         setMessage("");
+        setFallback("");
         if (frozen) setFrozen(null);
         else setPending(true);
       }}>{frozen ? "Resume live readings" : pending ? "Freezing in 3 seconds…" : "Freeze in 3 seconds"}</button>
       <button type="button" disabled={pending} onClick={copy}>Copy diagnostic snapshot</button>
       {message && <span role="status">{message}</span>}
-      {message.startsWith("Clipboard") && <textarea readOnly aria-label="Diagnostic snapshot" value={data()}/>}
+      {fallback && <textarea readOnly aria-label="Diagnostic snapshot" value={fallback}/>}
       <p>Stage · {stage} {diagnosis.stage} · {diagnosis.phase} · hold {diagnosis.holdMs} ms · frame to result {diagnosis.frameToResultMs.toFixed(1)} ms
         <br/>{diagnosis.setupReason || diagnosis.reason || diagnosis.readiness}
         <br/>Palm opposition {diagnosis.opposition?.toFixed(1) ?? "—"}° ≥ {anatomy.opposition}° during capture · {standard ? "drift ≤ settling tolerance" : "step ≤ " + thresholds.captureLimits.step + " widths"}
@@ -203,6 +207,8 @@ export function Diagnostics({ contact, sensitivity, stage }: { contact: Snapshot
             <br/>Reference · {p.deviation === null ? "missing" : p.matched ? "matched hand" : "different hand"} · tilt {p.deviation?.toFixed(1) ?? "—"}° ≤ {tiltLimit}°
             {p.similarity && <> · depth error / tolerance {p.similarity.map(n => n.toFixed(2)).join(" / ")} ≤ 1</>}</> : " · no valid 3D assignment"}
           <br/>Handedness score {d.handednessScore?.toFixed(2) ?? "—"} ≥ {anatomy.handedness} · age limit {d.maxAgeMs} ms · step {d.step?.toFixed(3) ?? "—"}
+          {d.capture && <><br/>Capture · {diagnosis.samples} samples ≥ {thresholds.captureLimits.samples} · rotation {d.capture.rotation.toFixed(1)}° ≤ {thresholds.captureLimits.rotation}°
+            {d.tolerance && <> · drift {d.capture.drift.toFixed(3)} and peak {d.movementWindow?.toFixed(3)} ≤ {d.tolerance}</>}</>}
           <br/>Placement · {d.blocker || "eligible"} · {d.motion?.reason}
           {d.motion && <> · displacement {d.motion.displacement.toFixed(3)} or expansion {d.motion.expansion.toFixed(3)} ≥ {d.motion.required.toFixed(3)} · retreat {d.motion.retreat.toFixed(3)} ≥ {thresholds.motionLimits.retreat}</>}
           {item.separation !== null && <> · separation {item.separation.toFixed(2)}</>}
