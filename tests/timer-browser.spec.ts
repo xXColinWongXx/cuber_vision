@@ -44,8 +44,7 @@ test("controls keep Space, lost focus and cancellation cannot save a result", as
   await expect(status).toContainText("priming");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await page.keyboard.up("Space");
-  await expect(status).toContainText("interrupted");
-  await page.getByText("Reset timer").click();
+  await expect(status).toContainText("Hold Space to prime.");
   await page.keyboard.down("Space");
   await expect(status).toContainText("armed");
   await page.keyboard.up("Space");
@@ -118,6 +117,7 @@ for (const inspection of [false, true]) test("keyboard guide and two complete at
   await page.getByRole("button", { name: "Got it" }).click();
   await keyboard.click();
   for (const count of [1, 2]) {
+    await expect(page.locator("[data-scramble]")).toHaveText(/^[URFDLB][2']? /);
     if (inspection) {
       await page.keyboard.press("Space");
       await expect(status).toContainText("Inspection · idle");
@@ -156,4 +156,106 @@ test("keyboard timing waits for notation and ignores Space in Settings", async (
   await expect(status).toContainText("idle");
   await page.keyboard.up("Space");
   await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+});
+
+test("hidden rendering gap preserves elapsed time, completion and the next solve", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Keyboard timing" }).click();
+  const status = page.getByLabel("Timer status");
+  await expect(status).toContainText("Hold Space to prime.");
+  await page.keyboard.down("Space");
+  await expect(status).toContainText("armed");
+  await page.keyboard.up("Space");
+  await expect(status).toContainText("running");
+  const elapsed = await page.evaluate(() => {
+    const clock = document.querySelector('[role="timer"]')!;
+    const before = Number(clock.textContent);
+    Object.defineProperty(document, "hidden", { configurable: true, value: true });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 6250;
+    const suspended = Number(clock.textContent);
+    Reflect.deleteProperty(document, "hidden");
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    const returned = Number(clock.textContent);
+    const event = new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "timeStamp", { value: performance.now() });
+    window.dispatchEvent(event);
+    return { before, suspended, returned, consumed: event.defaultPrevented };
+  });
+  expect(elapsed.suspended).toBe(elapsed.before);
+  expect(elapsed.returned - elapsed.before).toBeGreaterThanOrEqual(6.24);
+  expect(elapsed.consumed).toBe(true);
+  await expect(status).toContainText("Solve completed");
+  const completed = await page.getByRole("timer").innerText();
+  expect(Number(completed)).toBeCloseTo(elapsed.returned, 1);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(page.getByRole("timer")).toHaveText(completed);
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Latest · " + completed + " · keyboard")).toBeVisible();
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+  await page.keyboard.down("Space");
+  await expect(status).toContainText("priming");
+  await page.keyboard.up("Space");
+});
+
+test("disarming on blur ignores stale releases and auto-repeat, including inspection", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Keyboard timing" }).click();
+  const status = page.getByLabel("Timer status");
+  await expect(status).toContainText("Hold Space to prime.");
+  await page.getByLabel("Inspection", { exact: true }).selectOption("manual");
+  await page.keyboard.press("Space");
+  await expect(status).toContainText("Inspection · idle");
+  await page.keyboard.down("Space");
+  await expect(status).toContainText("Inspection · armed");
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect(status).toContainText("Inspection · idle");
+  expect(Number(await page.getByRole("timer").innerText())).toBeLessThan(14.6);
+  await page.keyboard.down("Space");
+  await expect(status).toContainText("Inspection · armed");
+  await page.keyboard.up("Space");
+  await expect(status).toContainText("running");
+  await page.keyboard.press("Space");
+  await expect(page.getByText("1 solve", { exact: true })).toBeVisible();
+});
+
+test("keyboard shortcuts respect editors, open dialogs and modified Space", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Keyboard timing" }).click();
+  await expect(page.getByLabel("Timer status")).toContainText("Hold Space to prime.");
+  const prevented = await page.evaluate(() => {
+    const space = (element: Element, options: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true, ...options });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const results = ["input", "textarea", "button", "div"].map(tag => {
+      const field = document.createElement(tag);
+      if (tag === "div") field.contentEditable = "true";
+      document.body.append(field);
+      field.focus();
+      const consumed = space(field);
+      field.remove();
+      return consumed;
+    });
+    return [...results, space(document.body, { shiftKey: true }), space(document.body, { repeat: true })];
+  });
+  expect(prevented).not.toContain(true);
+  await page.getByText("How to use").click();
+  await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { code: "Space", bubbles: true })));
+  await expect(page.getByLabel("Timer status")).toContainText("idle");
 });

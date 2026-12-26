@@ -988,3 +988,31 @@ test("Precision validates rest, hover and release before saving a verified setup
   await expect(page.getByLabel("Timer status")).toContainText("armed");
   await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
 });
+
+test("guided diagnostics copy derived measurements without camera or account data", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await syntheticCamera(page);
+  await tracking(page);
+  await page.goto("/");
+  await button(page, "Set up camera timing").click();
+  await button(page, "Position sensors").click();
+  await button(page, "Continue").click();
+  await page.getByText("Virtual sensor diagnostics").click();
+  await expect(page.getByText(/Index · pass/).first()).toBeVisible();
+  await page.screenshot({ path: ".local/validation/workspace/sensor-diagnostics.png", fullPage: true });
+  await button(page, "Freeze in 3 seconds").click();
+  await expect(button(page, "Resume live readings")).toBeVisible();
+  await page.evaluate(() => Reflect.set(window, "pose", "hidden"));
+  await button(page, "Capture flat hands").click();
+  await expect(page.getByLabel("Setup prompt")).toContainText("Get ready");
+  await button(page, "Copy diagnostic snapshot").click();
+  await expect(page.getByText("Snapshot copied")).toBeVisible();
+  const data = await page.evaluate(() => navigator.clipboard.readText());
+  expect(data).not.toMatch(/landmark|deviceId|password|email|account|video|polygon|token/i);
+  const snapshot = JSON.parse(data);
+  expect(snapshot.diagnosis.stage).toBe("capture");
+  expect(snapshot.diagnosis.left.fingers).toHaveLength(4);
+  expect(snapshot.diagnosis.right.minimumPercent).toBe(90);
+  expect(snapshot.thresholds.anatomy.fingers).toBe(3);
+  expect(snapshot.transition.phase).toBe("idle");
+});
