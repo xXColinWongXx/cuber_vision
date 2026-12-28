@@ -357,3 +357,64 @@ test("a delayed commit preserves immutable completion and ordered edits without 
   const library = await practice.library();
   expect(parseBackup(backupJson(library))).toEqual(library);
 });
+
+test("a backup must leave safe positions for subsequent solves", () => {
+  const library = fixture(1);
+  library.sessions[0].solves[0].position = Number.MAX_SAFE_INTEGER;
+  expect(() => parseBackup(backupJson(library))).toThrow();
+});
+
+test("lazy history reads reject mixing sessions from different tab revisions", async ({ page, context }) => {
+  await load(page);
+  await saved(page);
+  await openSettings(page);
+  const library = fixture(1);
+  const second = structuredClone(library.sessions[0]);
+  second.id = "second";
+  second.name = "Second";
+  Object.assign(second.solves[0], { id: "second-result", sessionId: second.id });
+  library.sessions.push(second);
+  await upload(page, backupJson(library));
+  await button(page, "Replace all practice data").click();
+  await saved(page);
+  const other = await context.newPage();
+  await load(other);
+  await saved(other);
+  second.solves[0].rawMs = 9000;
+  await upload(page, backupJson(library));
+  await button(page, "Replace all practice data").click();
+  await expect(data(page)).toContainText("Backup restored");
+  await saved(page);
+  await other.getByLabel("Practice session", { exact: true }).selectOption("second");
+  await expect(other.locator("small").filter({ hasText: "Export this tab" })).toBeVisible();
+  await expect(other.getByLabel("Practice session", { exact: true })).toHaveValue("practice");
+});
+
+test("export restores into an independent browser profile with the same history and statistics", async ({ page, browser }) => {
+  await load(page);
+  await saved(page);
+  await openSettings(page);
+  const source = fixture(12);
+  source.sessions[0].solves[6].penalty = "DNF";
+  await upload(page, backupJson(source));
+  await button(page, "Replace all practice data").click();
+  await expect(data(page)).toContainText("Backup restored");
+  const raw = await download(page, "JSON");
+  const fresh = await browser.newPage({ baseURL: new URL(page.url()).origin });
+  try {
+    await load(fresh);
+    await saved(fresh);
+    await expect(fresh.getByText("0 solves", { exact: true })).toBeVisible();
+    await openSettings(fresh);
+    await upload(fresh, raw);
+    await button(fresh, "Replace all practice data").click();
+    await expect(data(fresh)).toContainText("Backup restored");
+    await fresh.reload();
+    await saved(fresh);
+    await expect(fresh.getByText("12 solves", { exact: true })).toBeVisible();
+    await fresh.getByText("History & averages").click();
+    await expect(fresh.getByText(/12 attempts · 11 valid · 1 DNF/)).toBeVisible();
+    await openSettings(fresh);
+    expect(parseBackup(await download(fresh, "JSON"))).toEqual(source);
+  } finally { await fresh.close(); }
+});

@@ -77,3 +77,26 @@ test("retry, copy, inspect, solve, edit, undo and restore saved sessions", async
   await expect(page.getByLabel("Inspection", { exact: true })).toHaveValue("manual");
   await expect(page.getByRole("button", { name: "Keyboard timing" })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("loaded guest practice continues offline through repeated solves", async ({ page, context }) => {
+  await page.goto("/");
+  const copy = page.getByRole("button", { name: "Copy", exact: true });
+  await expect(copy).toBeEnabled();
+  await page.getByRole("button", { name: "Keyboard timing" }).click();
+  const status = page.getByLabel("Timer status");
+  await expect(status).toContainText("Hold Space");
+  await context.setOffline(true);
+  for (const i of [1, 2, 3]) {
+    await page.keyboard.down("Space");
+    await expect(status).toContainText("armed");
+    await page.keyboard.up("Space");
+    await expect(status).toContainText("running");
+    await page.keyboard.press("Space");
+    await expect(page.getByText(i === 1 ? "1 solve" : i + " solves", { exact: true })).toBeVisible();
+    await expect(copy).toBeEnabled();
+  }
+  await expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText("3 solves", { exact: true })).toBeVisible();
+});

@@ -367,3 +367,27 @@ test("genuine keyboard interruption resets without switching modes or retaining 
   expect(solves()).toHaveLength(1);
   expect(solves()[0].rawMs).toBe(490);
 });
+
+test("persisted inspection milliseconds stay on the correct side of each penalty boundary", async () => {
+  for (const elapsed of [14999.9, 16999.9]) {
+    const { timer, solves } = await setup();
+    timer.inspectionMode("manual");
+    timer.inspect(10);
+    timer.key("down", elapsed - 500);
+    timer.key("up", elapsed + 10);
+    timer.key("down", elapsed + 1010);
+    expect(solves()[0].inspectionMs).toBe(Math.floor(elapsed));
+    expect(solves()[0].inspectionPenalty).toBe(elapsed < 15000 ? "none" : "+2");
+  }
+});
+
+test("trimmed results handle ties, adjusted durations and the DNF allowance", () => {
+  const rows = records(4000, 7000, 4000, 5000, 5000, 6000, 4000, 6000, 7000, 5000, 3000, null);
+  rows[0].penalty = "+2";
+  const stats = statistics(rows);
+  expect(stats.averages[2].current).toBe(5500);
+  expect(stats.averages[1].current).toBe(6000);
+  expect(stats.mean).toBeCloseTo(58000 / 11);
+  rows[1].penalty = "DNF";
+  expect(statistics(rows).averages[2].current).toBeNull();
+});
