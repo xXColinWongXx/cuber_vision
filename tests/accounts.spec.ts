@@ -2,6 +2,8 @@ import { test, expect } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
+import { createServer, get } from "node:http";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { configuration } from "../src/lib/auth/config";
 import { createAccounts, handleAccount } from "../src/lib/auth/service";
@@ -101,22 +103,39 @@ test("isolated PostgreSQL handles account lifecycle, authorization, expiry and t
 
 test("browser restores a real Better Auth cookie through the isolated PostgreSQL handler", async ({ page, baseURL }) => {
   const client = new PGlite();
+  const server = createServer();
   try {
     await migrate(drizzle(client), { migrationsFolder: "./drizzle" });
-    const service = createAccounts({ database, secret, origin: baseURL!, google: undefined }, drizzle(client));
-    await page.route("**/api/auth/**", async route => {
-      const incoming = route.request();
-      const result = await handleAccount(new Request(incoming.url(), {
-        method: incoming.method(), headers: await incoming.allHeaders(), body: incoming.postData(),
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing test server address");
+    const origin = "http://127.0.0.1:" + address.port;
+    const service = createAccounts({ database, secret, origin, google: undefined }, drizzle(client));
+    server.on("request", async (request, response) => {
+      const path = request.url ?? "/";
+      if (!path.startsWith("/api/auth/")) {
+        get(baseURL!, { path }, asset => {
+          response.writeHead(asset.statusCode ?? 502, asset.headers);
+          asset.pipe(response);
+        }).on("error", () => response.destroy());
+        return;
+      }
+      let body = "";
+      request.setEncoding("utf8");
+      for await (const chunk of request) body += chunk;
+      const result = await handleAccount(new Request(origin + path, {
+        method: request.method, headers: request.headers as HeadersInit, body: body || undefined,
       }), service);
-      const headers = Object.fromEntries(result.headers);
-      if (headers["set-cookie"]) headers["set-cookie"] = result.headers.getSetCookie().join("\n");
-      await route.fulfill({ status: result.status, headers, body: await result.text() });
+      response.writeHead(result.status, { ...Object.fromEntries(result.headers), "set-cookie": result.headers.getSetCookie() });
+      response.end(await result.text());
     });
-    await page.goto("/");
+    await page.goto(origin);
+    await expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
     const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
     await click("Account");
     await click("Create account");
+    await expect(page.getByRole("heading", { name: "Create account" })).toBeFocused();
     await page.getByLabel("Display name").fill(registration.name);
     const fill = async () => {
       await page.getByLabel("Email", { exact: true }).fill(credentials.email);
@@ -134,6 +153,7 @@ test("browser restores a real Better Auth cookie through the isolated PostgreSQL
     await expect(trigger).toHaveText("TS");
     await trigger.click();
     await click("Change password");
+    await expect(page.getByRole("heading", { name: "Change password" })).toBeFocused();
     await page.getByLabel("Current password", { exact: true }).fill(credentials.password);
     await page.getByLabel("New password", { exact: true }).fill(credentials.password + "a");
     await click("Change password");
@@ -143,5 +163,9 @@ test("browser restores a real Better Auth cookie through the isolated PostgreSQL
     await page.reload();
     await expect(page.getByRole("button", { name: "Account", exact: true })).toBeVisible();
     expect((await client.query("SELECT id FROM auth_session")).rows).toHaveLength(0);
-  } finally { await client.close(); }
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await client.close();
+  }
 });

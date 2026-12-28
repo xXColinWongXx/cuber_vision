@@ -153,3 +153,60 @@ test("account views, switching, tab refresh and expiry isolate practice without 
   await click("Account");
   await expect(page.getByRole("dialog")).toContainText("temporarily unavailable");
 });
+
+test("guest and two owners keep solves through identity changes and dispose old scramble workers", async ({ page }) => {
+  let owner = "";
+  await page.route("**/api/auth/get-session", route => route.fulfill({ json: {
+    configured: true, user: owner ? { id: owner, name: owner, email: owner + "@example.org", password: true,
+      expiresAt: new Date(Date.now() + 3600000).toISOString() } : null,
+  } }));
+  await page.addInitScript(() => {
+    const workers = new Set<Worker>();
+    Object.assign(window, { activeScramblers: () => workers.size });
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (String(url).includes("scramble.worker.js")) workers.add(this);
+      }
+      terminate() { workers.delete(this); super.terminate(); }
+    };
+  });
+  await page.goto("/");
+  const status = page.getByLabel("Timer status");
+  const change = async (id: string) => {
+    owner = id;
+    const checked = page.waitForResponse("**/api/auth/get-session");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await checked;
+  };
+  async function start() {
+    await button(page, "Keyboard timing").click();
+    await expect(status).toContainText("Hold Space to prime");
+    await page.keyboard.down("Space");
+    await expect(status).toContainText("armed");
+    await page.keyboard.up("Space");
+    await expect(status).toContainText("running");
+  }
+  const count = (n: number) => expect(page.getByText(n + (n === 1 ? " solve" : " solves"), { exact: true })).toBeVisible();
+  await start();
+  await page.keyboard.press("Space");
+  await count(1);
+  await saved(page);
+  await change("alpha");
+  await count(0);
+  await start();
+  await change("beta");
+  await expect(page.getByLabel("Practice session", { exact: true })).toHaveCount(0);
+  await expect(status).toContainText("running");
+  await page.keyboard.press("Space");
+  await count(0);
+  await saved(page);
+  await change("alpha");
+  await count(1);
+  await saved(page);
+  await change("");
+  await expect(button(page, "Account")).toBeVisible();
+  await count(1);
+  await saved(page);
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, "activeScramblers")())).toBe(1);
+});
