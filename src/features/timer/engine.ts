@@ -100,7 +100,7 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
         palm.width / resting.width >= 1 + settings.start) || palm.area < 0.65 || distance(resting, palm, aspect) / resting.width >= 0.2);
     };
     const cleared = fresh && sensors.every(key => pair[key].fresh && pair[key].observedAtMs === time) &&
-      (sensors.some(lifted) || sensors.every(key => timer.motion ? !pair[key].feature : pair[key].raw === "unknown"));
+      (sensors.some(lifted) || (!timer.motion && sensors.every(key => pair[key].raw === "unknown")));
     return cleared ? { ...current, blocked: false, since: time } : current;
   }
   const returning = timer.phase === "idle" && timer.motion !== undefined;
