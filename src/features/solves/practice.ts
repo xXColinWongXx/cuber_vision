@@ -8,33 +8,35 @@ export const events = {
 export type Puzzle = keyof typeof events;
 export type Penalty = "none" | "+2" | "DNF";
 export type Scramble = { puzzle: Puzzle; text: string };
-export type Generator = (puzzle: Puzzle) => Promise<string>;
+export type Generator = ((puzzle: Puzzle) => Promise<string>) & { close?: () => void };
 function browserGenerator(): Generator {
   let worker: Worker | undefined;
-  let idle: ReturnType<typeof setTimeout> | undefined;
-  return puzzle => new Promise((resolve, reject) => {
-    clearTimeout(idle);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let pending: ((error: Error) => void) | undefined;
+  function close() {
+    clearTimeout(timeout);
+    worker?.terminate();
+    worker = undefined;
+    pending?.(new Error("Scramble generation failed"));
+    pending = undefined;
+  }
+  const generate: Generator = puzzle => new Promise<string>((resolve, reject) => {
+    clearTimeout(timeout);
     const active = worker ??= new Worker("/scramble.worker.js", { type: "module" });
-    function fail() {
-      clearTimeout(timeout);
-      active.terminate();
-      if (worker === active) worker = undefined;
-      reject(new Error("Scramble generation failed"));
-    }
-    const timeout = setTimeout(fail, 30000);
-    active.onerror = fail;
-    active.onmessageerror = fail;
+    pending = reject;
+    timeout = setTimeout(close, 30000);
+    active.onerror = active.onmessageerror = close;
     active.onmessage = ({ data }) => {
-      if (typeof data !== "string" || !data.trim()) return fail();
+      if (typeof data !== "string" || !data.trim()) return close();
       clearTimeout(timeout);
-      idle = setTimeout(() => {
-        active.terminate();
-        worker = undefined;
-      }, 120000);
+      pending = undefined;
+      timeout = setTimeout(close, 120000);
       resolve(data);
     };
-    active.postMessage(puzzle);
+    try { active.postMessage(puzzle); } catch { close(); }
   });
+  generate.close = close;
+  return generate;
 }
 
 export type Result = Omit<Solve, "start" | "stop" | "elapsedMs"> & {
@@ -80,6 +82,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
   let attempt: Attempt | undefined;
   let spare: Scramble | null = null;
   let revision = 0, busy = false, ready = false, writing = false;
+  let paused = false;
   let opening: Promise<void> | undefined;
   const pending: Change[] = [];
   function publish(change: Partial<State>) {
@@ -162,7 +165,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     }
   }
   async function fill() {
-    if (state.loading || busy || spare || state.error) return;
+    if (paused || state.loading || busy || spare || state.error) return;
     const token = revision, puzzle = state.active.puzzle;
     busy = true;
     try {
@@ -212,8 +215,17 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     snapshot: () => state,
     attemptId: () => attempt?.id,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    prepare: () => repository ? opening ??= initialize() : fill(),
-    close: () => repository?.close(),
+    prepare() {
+      paused = false;
+      if (repository && !opening) opening = initialize();
+      return opening ? opening.then(fill) : fill();
+    },
+    close(keepStorage = false) {
+      paused = true;
+      revision++;
+      generator.close?.();
+      if (!keepStorage) repository?.close();
+    },
     retry: flush, library, importLibrary,
     preferences(change: Partial<Preferences>) {
       if (!state.loading) update({ preferences: { ...state.preferences, ...change } });
@@ -263,7 +275,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
       const solve: Result = { id: attempt.id, sessionId: attempt.sessionId, puzzle: attempt.puzzle,
         scramble: attempt.text, generator: "cubing@0.66.1", completedAt: createdAt, createdAt, updatedAt: createdAt, position,
         rawMs: timeout ? null : Math.round(timer.stop!.evidence - timer.start!.evidence),
-        method: timer.method, detection: timer.detection, valid: true, inspectionMs: inspectionMs === null ? null : Math.round(inspectionMs),
+        method: timer.method, detection: timer.detection, valid: true, inspectionMs: inspectionMs === null ? null : Math.floor(inspectionMs),
         inspectionPenalty: penalty, penalty, source: timeout ? "inspection timeout" : "completed" };
       attempt = undefined;
       const active = { ...state.active, updatedAt: createdAt, count: state.active.count + 1, solves: [...state.active.solves, solve] };

@@ -99,7 +99,11 @@ export function browserPractice(owner: string | null = null): PracticeRepository
       });
     },
     history(session) {
-      return transaction("readonly", tx => history(tx.objectStore("solves"), session));
+      return transaction("readonly", async tx => {
+        const checkpoint: Checkpoint | undefined = await read(tx.objectStore("workspace").get("active"));
+        if (checkpoint?.revision !== revision) throw Error("conflict");
+        return history(tx.objectStore("solves"), session);
+      });
     },
     commit(change) {
       return write(change.workspace, async (sessions, solves) => {
