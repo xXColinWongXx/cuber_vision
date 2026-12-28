@@ -14,6 +14,7 @@ export const flatKey = "cuber_vision.flat.v1";
 
 function rejection(test: Timer) {
   const reason = test.reason || test.motion?.rejection || test.readiness;
+  if (reason.includes("palm facing up")) return "Turn both palms down.";
   if (/finger depth|uncertain/.test(reason)) return "Show both hands in their captured resting position.";
   if (/edge-on|tilted|inverted/.test(reason)) return "Flatten both palms before returning.";
   if (/curled/.test(reason)) return "Relax your fingers.";
@@ -38,7 +39,7 @@ export function createTimingSetup(config: CameraConfiguration, regions: Regions,
     try {
       const data = memory?.profile === profile && !cameraChanged(memory.camera, config) ? memory
         : JSON.parse(localStorage.getItem(key) ?? localStorage.getItem(flatKey) ?? "null");
-      if (data?.reference && !compatible(data.reference)) warning = "Saved hand reference is incompatible. Repeat capture.";
+      if (data?.reference && !compatible(data.reference)) warning = "Saved hand reference is incompatible. Recapture with palms down.";
       if (data?.reference && compatible(data.reference) && (!precision || data.profile !== "standard")) {
         if (cameraChanged(data.camera, config)) warning = "Camera changed. Check framing, sensors and flat hands again.";
         else if (data.regions && (JSON.stringify(data.regions) !== JSON.stringify(regions) || data.profile !== profile))

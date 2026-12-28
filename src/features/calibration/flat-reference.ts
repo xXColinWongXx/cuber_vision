@@ -1,4 +1,4 @@
-import { degrees, anatomy, fitIssue, postureIssue, type Flat, type Reference } from "../vision/placement";
+import { degrees, signedFacing, anatomy, fitIssue, postureIssue, type Flat, type Reference } from "../vision/placement";
 import type { ContactObservation } from "../vision/contact";
 import { distance, sensors, type Point, type Sensor } from "./geometry";
 
@@ -7,12 +7,14 @@ function valid(flat: Flat) {
   if (shape !== undefined && (!shape || shape.version !== 2 ||
     !Array.isArray(shape.depth) || shape.depth.length !== 4 || !shape.depth.every(n => Number.isFinite(n) && Math.abs(n) <= 1) ||
     !Array.isArray(shape.tolerance) || shape.tolerance.length !== 4 || !shape.tolerance.every(n => Number.isFinite(n) && n >= 0.25 && n <= 0.45))) return false;
-  return flat && ["Left", "Right"].includes(flat.label) && Array.isArray(flat.normal) &&
-    flat.normal.length === 3 && flat.normal.every(Number.isFinite) && Math.abs(Math.hypot(...flat.normal) - 1) < 0.01;
+  return flat && (flat.space === undefined || flat.space === "world" || flat.space === "image") && ["Left", "Right"].includes(flat.label) && Array.isArray(flat.normal) &&
+    flat.normal.length === 3 && flat.normal.every(Number.isFinite) && Math.abs(Math.hypot(...flat.normal) - 1) < 0.01 &&
+    signedFacing(flat.label, flat.normal) >= anatomy.facing;
 }
 
 export function compatible({ left, right }: Reference) {
-  return valid(left) && valid(right) && left.label !== right.label && degrees(left.normal, right.normal) >= anatomy.opposition;
+  return valid(left) && valid(right) && (left.space ?? "world") === (right.space ?? "world") &&
+    left.label !== right.label && degrees(left.normal, right.normal) >= anatomy.opposition;
 }
 
 export const captureLimits = { gapMs: 180, durationMs: 500, samples: 5, step: 0.04, rotation: 10 };
@@ -55,6 +57,7 @@ export function createFlatReference(aspect = 1) {
       const fit = fitIssue(pair[side], time);
       if (fit) return reject(hand + " sensor · " + fit);
       const issue = postureIssue(placement);
+      if (issue === "palm facing up") return reject(hand + " sensor · Turn palm down.");
       if (issue === "curled fingers") return reject("Relax your " + side + " fingers.");
       if (issue === "palm edge-on") return reject("Flatten your " + side + " palm or raise the camera.");
       if (issue || !placement.fingers) return reject(hand + " finger direction unclear. Show the full hand.");
@@ -65,6 +68,7 @@ export function createFlatReference(aspect = 1) {
       const drift = distance(origin, feature, aspect) / origin.width;
       const motion = pair[side].motion;
       const moving = motion ? drift > motion.tolerance || motion.peak > motion.tolerance : feature.step > captureLimits.step;
+      if (mean && mean[side].space !== flat.space) return reject("Hand geometry changed. Hold both hands still.");
       const rotation = mean ? degrees(mean[side].normal, flat.normal) : 0;
       const labelChanged = !!mean && mean[side].label !== flat.label;
       stability[side] = { drift, rotation, labelChanged };

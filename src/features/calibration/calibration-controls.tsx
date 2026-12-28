@@ -199,9 +199,10 @@ export function Diagnostics({ contact: live, sensitivity, stage }: { contact: Sn
           {item.candidates?.map(c => <span key={c.id}> · hand #{c.id} hull {(100 * c.area).toFixed(1)}% · centroid {c.inside ? "inside" : "outside"}</span>)}
           {p && item.feature ? <> · hand #{p.id} {p.label} · assignment {p.assigned ? "unique" : "invalid"}
             {" "}· centroid {p.inside ? "inside" : "outside"} · hull {(item.feature.area * 100).toFixed(1)}% ≥ {d.minimumPercent.toFixed()}%
-            <br/>Absolute · facing {p.facing?.toFixed(2)} ≥ {anatomy.facing} · {p.extended}/4 extended ≥ {anatomy.fingers}
+            <br/>{d.space} · normal {d.normal?.map(n => n.toFixed(2)).join(", ")} · signed facing {p.facing.toFixed(2)} ≥ {anatomy.facing} · {p.extended}/4 extended ≥ {anatomy.fingers}
+            {d.referenceFacing !== undefined && <> · reference facing {d.referenceFacing.toFixed(2)}</>}
             {p.fingers?.map((f, i) => <span key={i}><br/>{["Index","Middle","Ring","Little"][i]} · {f.extended ? "pass" : "check"}
-              {" "}· PIP/DIP bend {f.pip.toFixed()}°/{f.dip.toFixed()}° · total {p.curls[i].toFixed()}° ≤ {anatomy.curl}°
+              {" "}· MCP vs palm {f.mcp.toFixed()}° · PIP/DIP bend {f.pip.toFixed()}°/{f.dip.toFixed()}° · total {p.curls[i].toFixed()}° ≤ {anatomy.curl}°
               {" "}· reach {f.reach.toFixed(2)} ≥ {anatomy.reach} · forward {f.forward.toFixed(2)} ≥ {anatomy.forward}
               {" "}· |depth| {Math.abs(f.depth).toFixed(2)} ≤ {anatomy.depth}</span>)}
             <br/>Reference · {p.deviation === null ? "missing" : p.matched ? "matched hand" : "different hand"} · tilt {p.deviation?.toFixed(1) ?? "—"}° ≤ {tiltLimit}°

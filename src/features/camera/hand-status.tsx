@@ -15,6 +15,8 @@ export function feedback(contact: Snapshot | null, key: Sensor, threshold?: numb
   if (issue === "invalid 3D hand or handedness") return "Tracking uncertain";
   if (/No visible hand/.test(issue)) return "Hand not visible";
   if (/outside|area|No palm/.test(issue)) return "Move inside sensor";
+  if (issue === "reference geometry unavailable") return "Check hand tracking";
+  if (issue === "palm facing up") return "Turn palm down";
   if (/uncertain/.test(issue)) return "Finger position unclear";
   if (/finger depth/.test(issue)) return "Match resting pose";
   if (/curled/.test(issue)) return "Relax fingers";
