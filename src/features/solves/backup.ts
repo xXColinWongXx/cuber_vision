@@ -1,6 +1,7 @@
 import { effective, events, type Result, type Session } from "./practice";
 import type { Header, Library, Workspace } from "./repository";
 
+const solveLimit = 100000;
 export const backupLimit = 64 * 1024 * 1024;
 
 function check(condition: unknown): asserts condition {
@@ -89,7 +90,7 @@ export function parseBackup(raw: string): Library {
   for (const session of data.sessions as Session[]) {
     validateHeader(session, true);
     validateHistory(session, session.solves, ids);
-    check(ids.size <= 100000);
+    check(ids.size <= solveLimit && (session.solves.at(-1)?.position ?? 0) <= Number.MAX_SAFE_INTEGER - solveLimit);
   }
   validateWorkspace(data.workspace, data.sessions);
   return { ...data.workspace, sessions: data.sessions };
@@ -97,7 +98,7 @@ export function parseBackup(raw: string): Library {
 
 export function backupJson({ sessions, ...workspace }: Library) {
   const raw = JSON.stringify({ version: 1, sessions, workspace });
-  if (new Blob([raw]).size > backupLimit || sessions.length > 10000 || sessions.reduce((n,s) => n + s.count, 0) > 100000)
+  if (new Blob([raw]).size > backupLimit || sessions.length > 10000 || sessions.reduce((n,s) => n + s.count, 0) > solveLimit)
     throw Error("Backup too large");
   return raw;
 }

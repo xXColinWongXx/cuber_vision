@@ -281,3 +281,113 @@ test("camera waits for the current scramble and preserves its baseline across ne
   expect(practice.snapshot().current?.text).toBe("F D");
   expect(timer.diagnostics().attempt).toBeUndefined();
 });
+
+for (const elapsed of [250, 600]) test("focus loss discards only the incomplete hold at " + elapsed, async () => {
+  const { timer, practice, solves } = await setup();
+  const scramble = practice.snapshot().current;
+  timer.releaseKeyboard();
+  timer.key("down", 100);
+  timer.tick(100 + elapsed);
+  expect(timer.snapshot().timer.phase).toBe(elapsed < 500 ? "priming" : "armed");
+  timer.releaseKeyboard();
+  timer.releaseKeyboard();
+  expect(timer.key("down", 800, true)).toBe(false);
+  expect(timer.key("up", 810)).toBe(false);
+  expect(timer.snapshot().timer).toMatchObject({ phase: "idle", blocked: false, reason: "" });
+  expect(practice.snapshot().locked).toBe(false);
+  expect(practice.snapshot().current).toEqual(scramble);
+  timer.key("down", 900);
+  timer.key("up", 1400);
+  const start = timer.snapshot().timer.start;
+  timer.releaseKeyboard();
+  timer.tick(63000);
+  timer.releaseKeyboard();
+  expect(timer.snapshot().timer.start).toBe(start);
+  expect(timer.snapshot().timer.phase).toBe("running");
+  expect(timer.key("down", 64000, true)).toBe(false);
+  timer.key("down", 64500);
+  const next = practice.snapshot().current;
+  timer.releaseKeyboard();
+  timer.releaseKeyboard();
+  timer.key("up", 64600);
+  expect(practice.snapshot().current).toEqual(next);
+  expect(solves()).toHaveLength(1);
+  expect(solves()[0]).toMatchObject({ rawMs: 63100, penalty: "none", scramble: scramble!.text });
+  timer.key("down", 64700);
+  expect(timer.snapshot().timer.phase).toBe("priming");
+});
+
+test("inspection retains the attempt and clock across disarming, focus and timeout", async () => {
+  const { timer, practice, solves } = await setup();
+  timer.inspectionMode("manual");
+  timer.key("down", 100);
+  timer.releaseKeyboard();
+  const id = practice.attemptId();
+  timer.key("down", 500);
+  timer.releaseKeyboard();
+  timer.key("up", 1100);
+  timer.key("down", 1500);
+  timer.tick(2100);
+  timer.releaseKeyboard();
+  expect(timer.snapshot()).toMatchObject({ inspection: 100, timer: { phase: "idle" } });
+  expect(practice.attemptId()).toBe(id);
+  timer.tick(15000);
+  timer.key("down", 15100);
+  timer.key("up", 15700);
+  timer.releaseKeyboard();
+  timer.key("down", 20100);
+  expect(solves()[0]).toMatchObject({ id, inspectionMs: 15600, penalty: "+2", rawMs: 4400 });
+  timer.releaseKeyboard();
+  timer.key("down", 21000);
+  timer.releaseKeyboard();
+  timer.tick(41000);
+  timer.tick(42000);
+  expect(solves()).toHaveLength(2);
+  expect(solves()[1]).toMatchObject({ penalty: "DNF", rawMs: null });
+});
+
+test("genuine keyboard interruption resets without switching modes or retaining stale input", async () => {
+  const { timer, practice, solves } = await setup();
+  timer.key("down", 10);
+  timer.key("up", 510);
+  timer.key("down", 1000);
+  timer.key("up", 1100);
+  timer.key("down", 1200);
+  timer.invalidate("Attempt unavailable");
+  expect(timer.snapshot().timer.phase).toBe("interrupted");
+  expect(timer.key("down", 1300)).toBe(false);
+  timer.reset();
+  expect(timer.snapshot().timer).toMatchObject({ phase: "idle", reason: "", method: "keyboard", blocked: false, start: null });
+  expect(practice.snapshot().locked).toBe(false);
+  timer.key("up", 1700);
+  timer.key("down", 1800);
+  timer.key("up", 2300);
+  expect(timer.snapshot().timer.phase).toBe("running");
+  timer.reset();
+  expect(solves()).toHaveLength(1);
+  expect(solves()[0].rawMs).toBe(490);
+});
+
+test("persisted inspection milliseconds stay on the correct side of each penalty boundary", async () => {
+  for (const elapsed of [14999.9, 16999.9]) {
+    const { timer, solves } = await setup();
+    timer.inspectionMode("manual");
+    timer.inspect(10);
+    timer.key("down", elapsed - 500);
+    timer.key("up", elapsed + 10);
+    timer.key("down", elapsed + 1010);
+    expect(solves()[0].inspectionMs).toBe(Math.floor(elapsed));
+    expect(solves()[0].inspectionPenalty).toBe(elapsed < 15000 ? "none" : "+2");
+  }
+});
+
+test("trimmed results handle ties, adjusted durations and the DNF allowance", () => {
+  const rows = records(4000, 7000, 4000, 5000, 5000, 6000, 4000, 6000, 7000, 5000, 3000, null);
+  rows[0].penalty = "+2";
+  const stats = statistics(rows);
+  expect(stats.averages[2].current).toBe(5500);
+  expect(stats.averages[1].current).toBe(6000);
+  expect(stats.mean).toBeCloseTo(58000 / 11);
+  rows[1].penalty = "DNF";
+  expect(statistics(rows).averages[2].current).toBeNull();
+});

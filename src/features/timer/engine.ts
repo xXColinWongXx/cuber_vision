@@ -5,7 +5,7 @@ import { distance, sensors, type Sensor } from "../calibration/geometry";
 
 export type Method = "camera" | "keyboard";
 type Detection = ContactObservation["mode"];
-type Reading = { reason?: string } & Pick<ContactObservation, "raw" | "stable" | "fresh" | "observedAtMs" | "evidenceAtMs" | "confirmedAtMs" | "phase" | "feature" | "placement" | "motion">;
+type Reading = { reason?: string } & Pick<ContactObservation, "restMatch" | "raw" | "stable" | "fresh" | "observedAtMs" | "evidenceAtMs" | "confirmedAtMs" | "phase" | "feature" | "placement" | "motion">;
 export type Pair = Record<Sensor, Reading>;
 type Transition = { evidence: number; confirmed: number };
 export type Solve = {
@@ -84,7 +84,9 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
   const known = (key: Sensor) => fresh && confirmedReading(pair[key], time);
   const active = (key: Sensor) => known(key) && pair[key].stable === (mode === "standard" ? "active" : "contact");
   const released = (key: Sensor) => known(key) && pair[key].stable === "released";
-  const issue = placementIssue(pair, time, now, timer.phase === "running" ? settings.stop : undefined);
+  const hover = mode === "precision" && timer.phase === "running" && sensors.find(key => !pair[key].restMatch && pair[key].raw !== "contact");
+  const issue = placementIssue(pair, time, now, timer.phase === "running" ? settings.stop : undefined) ||
+    (hover ? hover + " " + (pair[hover].reason || "Rest position unconfirmed") : "");
   evaluated?.(issue);
   const both = !issue && sensors.every(active);
   const waiting = sensors.find(key => !active(key));
@@ -94,17 +96,23 @@ export function camera(timer: Timer, pair: Pair, mode: Detection, time: number, 
     const lifted = (key: Sensor) => {
       if (released(key) && pair[key].evidenceAtMs! > (timer.stop?.confirmed ?? timer.since)) return true;
       const resting = timer.motion?.[key].previous, palm = pair[key].feature;
-      return resting && palm && (palm.area < 0.65 || distance(resting, palm, aspect) / resting.width >= 0.2);
+      return resting && palm && (Boolean(resting.length && palm.length && palm.length / resting.length >= 1 + settings.start &&
+        palm.width / resting.width >= 1 + settings.start) || palm.area < 0.65 || distance(resting, palm, aspect) / resting.width >= 0.2);
     };
     const cleared = fresh && sensors.every(key => pair[key].fresh && pair[key].observedAtMs === time) &&
-      (sensors.some(lifted) || sensors.every(key => timer.motion ? !pair[key].feature : pair[key].raw === "unknown"));
+      (sensors.some(lifted) || (!timer.motion && sensors.every(key => pair[key].raw === "unknown")));
     return cleared ? { ...current, blocked: false, since: time } : current;
   }
   const returning = timer.phase === "idle" && timer.motion !== undefined;
   if (timer.motion && (returning || timer.phase === "armed" || timer.phase === "running")) {
     if (time <= timer.motion.time) return timer;
     const running = timer.phase === "running";
-    const feature = (key: Sensor) => fresh && pair[key].fresh && pair[key].observedAtMs === time ? pair[key].feature : undefined;
+    const feature = (key: Sensor) => {
+      const sample = pair[key];
+      if (!fresh || !sample.fresh || sample.observedAtMs !== time) return;
+      if (!running && !returning && (!sample.placement?.assigned || !sample.placement.matched)) return;
+      return sample.feature;
+    };
     const left = feature("left"), right = feature("right");
     const missing = (key: Sensor) => !fresh || pair[key].observedAtMs !== time ? "Stale observation" : pair[key].reason ?? "No assigned palm";
     const event = detect(timer.motion, { left, right }, time, aspect, settings, running || returning, missing);

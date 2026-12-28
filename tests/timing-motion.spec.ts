@@ -138,3 +138,13 @@ test("one short aligned reach survives immediate loss while inconsistent landmar
   const noisy = frame(ready(), 645, palm(0.14, 0.06));
   expect(frame(noisy, 690, null, null).start).toBeNull();
 });
+
+test("a brief bilateral tracking gap after stopping cannot rearm resting hands", () => {
+  const running = frame(ready(), 640, palm(0.3));
+  let timer = frame(frame(running, 680), 720);
+  timer = frame(timer, 760, null, null);
+  for (let time = 800; time <= 1600; time += 40) timer = frame(timer, time);
+  expect(timer.phase).toBe("stopped");
+  expect(timer.blocked).toBe(true);
+  expect(frame(timer, 1640, palm(0.4)).blocked).toBe(false);
+});

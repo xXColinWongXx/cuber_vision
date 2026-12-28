@@ -1,3 +1,4 @@
+import { posture, postureIssue } from "../vision/placement";
 import type { HandObservation } from "../vision/hand-observation";
 import { assignHands, assignMovingHands, distance, occupancy, palmGeometry, sensors, type Assignment, type Regions } from "./geometry";
 
@@ -60,6 +61,16 @@ export function createCollector(kind: ReferenceKind, regions: Regions, sessionId
         issue = observation.hands.length < 2 ? "Both hands need to be visible." : kind === "release" ? "Hand identity is uncertain. Keep both hands visible." : "Place one hand inside each sensor region.";
         if (kind !== "release") failure = issue;
         return;
+      }
+      if (kind === "rest") {
+        for (const hand of observation.hands) {
+          const pose = posture(hand, aspect);
+          const reason = pose ? postureIssue(pose) : "uncertain hand geometry";
+          if (reason) {
+            failure = reason === "palm facing up" ? "Turn both palms down and repeat capture." : "Rest both hands flat · " + reason;
+            return;
+          }
+        }
       }
       issue = null;
       samples.push({ time, assignment });

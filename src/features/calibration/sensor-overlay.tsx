@@ -37,8 +37,8 @@ export function SensorOverlay({ messages, polygon, reading, regions, editable, m
     {sensors.map((sensor) => {
       const state = reading === undefined ? undefined : reading?.[sensor].stable ?? "unknown";
       const message = messages?.[sensor];
-      const ready = message ? message === "Ready" : state === "active" || state === "contact";
-      const label = message ? ready ? "Ready" : "sensor" : state;
+      const ready = message ? message === "Ready" || message === "Hand recognized" : state === "active" || state === "contact";
+      const label = message === "Hand recognized" ? "Recognized" : message === "Ready" ? message : message ? "sensor" : state;
       const r = regions[sensor];
       const corner = orientPoint({ x: r.x + (mirrored ? r.width : 0), y: r.y + (flipped ? r.height : 0) }, mirrored, flipped);
       return <div key={sensor} className={`${styles.region} ${editable && selected === sensor ? styles.selected : ""}`} data-sensor={sensor} data-state={state} data-ready={ready} style={{ left: `${corner.x * 100}%`, top: `${corner.y * 100}%`, width: `${r.width * 100}%`, height: `${r.height * 100}%` }}>

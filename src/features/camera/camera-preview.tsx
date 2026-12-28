@@ -3,6 +3,7 @@
 import { createPortal } from "react-dom";
 import { Icon } from "../solving/icon";
 import { feedback, HandStatus } from "./hand-status";
+import { fitIssue } from "../vision/placement";
 import { SetupGuide, SetupPrompt } from "./setup-guide";
 import { compareReferences } from "../vision/contact";
 import { inProgress } from "../timer/engine";
@@ -13,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { initialRegions } from "../calibration/geometry";
 import { cameraChanged } from "../calibration/profile";
 import { useCalibration } from "../calibration/use-calibration";
-import { CalibrationControls } from "../calibration/calibration-controls";
+import { CalibrationControls, Diagnostics } from "../calibration/calibration-controls";
 import { CapturePrompt } from "../calibration/capture-prompt";
 import { SensorOverlay } from "../calibration/sensor-overlay";
 import { useHandTracking } from "../vision/use-hand-tracking";
@@ -155,7 +156,12 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
   const contact = trackingActive ? snapshot : null;
   const threshold = clock.phase === "running" || contact?.test.phase === "running" ? timer.snapshot().settings.stop : undefined;
   const messages = { left: feedback(contact, "left", threshold), right: feedback(contact, "right", threshold) };
-  if (stage === "regions" && contact?.fit) messages.left = messages.right = "Fits";
+  if (stage === "regions" && contact) {
+    for (const side of ["left", "right"] as const) {
+      const item = contact.reading[side];
+      if (!fitIssue(item, item.observedAtMs ?? -1)) messages[side] = "Fits";
+    }
+  }
   const guidance = requesting ? "Allow camera access." : !active ? state.status === "inactive" ? "Set up your camera." : "Check camera access."
     : !ready ? "Waiting for video…" : failed ? "Retry hand tracking." : !trackingActive ? tracking.enabled ? "Starting hand tracking…" : "Resume hand tracking."
     : invalidProfile ? "Calibrate Precision or select Standard." : !snapshot ? "Waiting for tracking…"
@@ -274,6 +280,7 @@ export function CameraPreview({ timer, cameraHold, hands, devices, sensorsPanel,
           back={() => stage === "idle" ? calibration.controller.begin() : calibration.controller.back()} finish={finish}>
           {calibrationControls}
         </SetupGuide>
+        {contact && <Diagnostics contact={contact} sensitivity={sensitivity} stage={stage}/>}
       </div>}
       {!calibrating && sensorsPanel && createPortal(calibrationControls, sensorsPanel)}
       {hands && createPortal(<>

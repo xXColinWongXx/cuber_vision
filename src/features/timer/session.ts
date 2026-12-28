@@ -108,6 +108,12 @@ export function createTimerSession(clock = () => performance.now(), practice?: P
     warned = 0;
     apply({ ...initialTimer(timer.method), readiness: timer.readiness, detection: timer.detection });
   }
+  function releaseKeyboard() {
+    if (timer.method !== "keyboard") return;
+    held = false;
+    if (timer.phase === "priming" || timer.phase === "armed") apply(initialTimer("keyboard"));
+    else if (timer.phase === "stopped" && timer.blocked) apply({ ...timer, blocked: false });
+  }
   function invalidate(reason: string) {
     held = false;
     latest = clock();
@@ -122,6 +128,8 @@ export function createTimerSession(clock = () => performance.now(), practice?: P
     mode = inspectionModeFor(method, mode !== "off");
     resetReason = method !== timer.method ? "Input changed" : inProgress(timer) || snapshot.inspection !== null ? "Attempt cancelled" : "Timer reset";
     inspectionStart = null;
+    warned = 0;
+    rejected = "";
     const blocked = method === "camera" && (inProgress(timer) || (timer.blocked && timer.phase === "stopped"));
     apply({ ...initialTimer(method), since: blocked ? latest : 0, blocked });
   }
@@ -135,7 +143,12 @@ export function createTimerSession(clock = () => performance.now(), practice?: P
   return {
     snapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    reset, invalidate, cameraLost, inspect,
+    reset, invalidate, releaseKeyboard, cameraLost, inspect,
+    usePractice(next: Practice) {
+      if (practice === next) return;
+      practice = next;
+      reset();
+    },
     inspectionMode(value: InspectionMode) {
       if (inProgress(timer) || inspection !== null || diagnostic) return;
       mode = inspectionModeFor(timer.method, value !== "off");
@@ -237,15 +250,21 @@ export function createTimerSession(clock = () => performance.now(), practice?: P
       editing = value;
       if (value) invalidate("Sensor setup opened");
     },
-    key(action: "down" | "up", now: number) {
-      if (editing || timer.method !== "keyboard" || held === (action === "down") || now <= latest) return;
+    key(action: "down" | "up", now: number, repeat = false) {
+      if (editing || timer.method !== "keyboard" || timer.phase === "interrupted" || !Number.isFinite(now)) return false;
+      if (repeat) return held && action === "down";
+      if (held === (action === "down") || now < latest) return false;
       latest = now;
       if (action === "down" && mode !== "off" && inspection === null && !inProgress(timer) && !timer.blocked) {
         inspect(now);
-        return;
+        held = inspection !== null;
+        return held;
       }
+      const before = timer;
       held = action === "down";
       apply(keyboard(timer, action, now, holds.keyboard));
+      if (held && timer === before) held = false;
+      return action === "up" || held;
     },
     tick(now: number) {
       if (inspection !== null) {

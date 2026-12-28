@@ -16,6 +16,8 @@ export const contactDefaults = {
 type State = "active" | "contact" | "released" | "unknown";
 type Metrics = { x: number; y: number; width: number; angle: number; overlap: number; speed: number | null; inside: boolean; polygon?: Point[]; rest?: number; hover?: number };
 export type ContactObservation = {
+  restMatch?: boolean;
+  handednessScore?: number; detectedLabel?: string; fallback?: string;
   candidates?: { id: number; area: number; inside: boolean }[];
   placement?: Placement; flat?: Flat;
   feature?: Feature;
@@ -53,6 +55,7 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
   const limits = standard ? { ...precision, ...virtualLimits } : precision;
   const references = "references" in profile ? profile.references : null;
   let gap = false;
+  let useImage = false;
   let session = -1, sequence = -1, time = -Infinity, media = -Infinity;
 
   function channel(sensor: Sensor) {
@@ -73,7 +76,7 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
       prior = palm;
       if (!palm) { anchored = false; virtual?.reset(); }
       const hull = palm && palmArea(palm.anchors, profile.regions[sensor]);
-      const feature = palm && hull ? { ...palm.center, width: palm.width, angle: palm.angle, area: hull.fraction, reacquired: !previous, step: coherentStep(previous, palm, aspect) } : undefined;
+      const feature = palm && hull ? { ...palm.center, width: palm.width, length: palm.length, angle: palm.angle, area: hull.fraction, reacquired: !previous, step: coherentStep(previous, palm, aspect) } : undefined;
       function record(raw: State, reason: string, metrics: Metrics | null = null) {
         const since = raw === "unknown" ? null : raw === result.raw ? result.evidenceAtMs : time;
         const dwell = raw === "released" ? limits.releaseMs : limits.contactMs;
@@ -111,13 +114,18 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
         score <= (result.stable === state ? limits.hold : limits.enter) && other - score >= limits.margin;
       if (matches(b, a, "released")) return record("released", "Hover match", metrics);
       if (!matches(a, b, "contact")) return record("unknown", a > limits.enter ? "Rest mismatch: " + resting.feature : "Rest and hover too close", metrics);
-      if (speed !== null && speed > limits.maxRestSpeed) return record("unknown", "Palm moving too fast", metrics);
-      record("contact", "Rest match", metrics);
+      if (speed !== null && speed > limits.maxRestSpeed) record("unknown", "Palm moving too fast", metrics);
+      else record("contact", "Rest match", metrics);
+      result.restMatch = true;
     }
     return { reset, evaluate, prior: () => prior, read: () => result };
   }
   const channels = { left: channel("left"), right: channel("right") };
-  function reset(reason?: string) { channels.left.reset(reason); channels.right.reset(reason); }
+  function reset(reason?: string) {
+    useImage = false;
+    channels.left.reset(reason);
+    channels.right.reset(reason);
+  }
   function read(now: number) {
     if (now - time > limits.ageMs || now < time) reset("Stale observation");
     return { left: channels.left.read(), right: channels.right.read() };
@@ -150,22 +158,29 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
       const prior = channels[sensor].prior();
       const opposite = sensor === "left" ? "right" : "left";
       const inside = palms.filter(palm => occupancy(palm, profile.regions[sensor]).inside);
-      if (standard && inside.length) return inside;
+      if (inside.length) return inside;
       return palms.filter(palm => {
         const presence = occupancy(palm, profile.regions[sensor]);
-        if (standard && occupancy(palm, profile.regions[opposite]).inside) return false;
+        if (occupancy(palm, profile.regions[opposite]).inside) return false;
         if (presence.inside || presence.overlap >= limits.overlap) return true;
         if (!prior) return false;
         const delta = distance(prior.center, palm.center, aspect);
         const other = channels[opposite].prior();
-        if (standard && other && distance(other.center, palm.center, aspect) + virtualLimits.tie * prior.width < delta) return false;
+        if (other && distance(other.center, palm.center, aspect) + virtualLimits.tie * prior.width < delta) return false;
         return delta <= step(sensor, prior);
       });
     };
     const options = { left: candidates("left"), right: candidates("right") };
-    const assigned = validRegions(profile.regions) && palms.length === 2 &&
-      sensors.every(side => options[side].length === 1 && occupancy(options[side][0], profile.regions[side]).inside) &&
-      options.left[0] !== options.right[0] && observation.hands[0].detectionIndex !== observation.hands[1].detectionIndex;
+    const assigned = validRegions(profile.regions) &&
+      new Set(observation.hands.map(hand => hand.detectionIndex)).size === observation.hands.length;
+    const image = reference ? reference.left.space === "image" : useImage;
+    const poses = observation.hands.map(hand => posture(hand, aspect, image));
+    if (!reference && !image && poses.some(p => p?.space === "image")) {
+      useImage = true;
+      for (const [i, pose] of poses.entries()) {
+        if (pose?.space === "world") poses[i] = posture(observation.hands[i], aspect, true);
+      }
+    }
     for (const sensor of sensors) {
       const own = options[sensor], other = options[sensor === "left" ? "right" : "left"];
       const ambiguous = own.length > 1 || (own.length === 1 && other.includes(own[0]));
@@ -182,15 +197,22 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
         }] : []);
         continue;
       }
-      const hand = observation.hands[detected.indexOf(palm)];
-      const pose = posture(hand);
+      const index = detected.indexOf(palm);
+      const hand = observation.hands[index];
+      const ref = reference?.[sensor];
+      const pose = poses[index];
       const reading = channels[sensor].read();
+      reading.detectedLabel = hand.handedness[0]?.categoryName;
+      reading.handednessScore = hand.handedness[0]?.score;
       if (pose && reading.metrics) {
-        const { normal, label, curls, extended } = pose;
-        const ref = reference?.[sensor];
-        reading.flat = { normal, label };
-        reading.placement = { id: hand.detectionIndex, assigned, inside: reading.metrics.inside, label, curls, extended,
-          matched: ref?.label === label, deviation: ref ? degrees(normal, ref.normal) : null };
+        const { normal, label, curls, extended, fingers, facing } = pose;
+        const sameSpace = (ref?.space ?? "world") === pose.space;
+        const shape = sameSpace ? ref?.shape : undefined;
+        const similarity = shape && fingers.map((f, i) => Math.abs(f.depth - shape.depth[i]) / shape.tolerance[i]);
+        if (pose.space === "image") reading.fallback = pose.fallback;
+        reading.flat = { normal, label, space: pose.space };
+        reading.placement = { id: hand.detectionIndex, assigned, fingers, facing, similarity, inside: reading.metrics.inside, label, curls, extended,
+          spaceMismatch: !!ref && !sameSpace, matched: ref?.label === label && sameSpace, deviation: ref && sameSpace ? degrees(normal, ref.normal) : null };
       }
     }
     return read(now);

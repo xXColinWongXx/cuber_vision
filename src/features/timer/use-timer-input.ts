@@ -6,33 +6,44 @@ export function useTimerInput(session: TimerSession) {
     session.restoreHolds();
     function key(event: KeyboardEvent) {
       if (event.code !== "Space" || session.snapshot().timer.method !== "keyboard") return;
-      const editing = event.target instanceof HTMLElement && (event.target.isContentEditable ||
-        event.target.closest("input,textarea,select,button,a,summary,dialog,#preferences,[role=dialog],[role=separator],[role=button],[role=textbox]"));
+      const editing = event.target instanceof Element && ((event.target instanceof HTMLElement && event.target.isContentEditable) ||
+        event.target.closest("input,textarea,select,button,a,summary,dialog,#preferences,[contenteditable=true],[role=dialog],[role=separator],[role=button],[role=textbox],[role=checkbox],[role=switch],[role=slider],[role=combobox],[role=menuitem]"));
       if (editing || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
-          document.visibilityState === "hidden" || document.querySelector("[data-calibrating=true],dialog[open]")) {
-        if (event.type === "keyup") {
-          if (["priming", "armed"].includes(session.snapshot().timer.phase)) session.invalidate("Space released outside timer");
-          else session.key("up", performance.now());
-        }
+          document.visibilityState === "hidden" || document.querySelector("[data-calibrating=true],dialog[open],[aria-modal=true]:not([hidden])")) {
+        if (event.type === "keyup") session.releaseKeyboard();
         return;
       }
-      event.preventDefault();
-      if (!event.repeat) session.key(event.type === "keydown" ? "down" : "up", performance.now());
+      const now = performance.now();
+      const time = event.timeStamp > 0 && event.timeStamp <= now ? event.timeStamp : now;
+      if (session.key(event.type === "keydown" ? "down" : "up", time, event.repeat)) event.preventDefault();
     }
-    function blur() {
-      if (session.snapshot().timer.method === "keyboard") session.invalidate("Keyboard focus lost");
+    function suspend() {
+      if (session.snapshot().timer.method === "camera") session.cameraLost("Page hidden");
+      else session.releaseKeyboard();
     }
-    function visibility() { if (document.visibilityState === "hidden") session.invalidate("Page hidden"); }
+    function resume() {
+      if (session.snapshot().timer.method === "keyboard") session.tick(performance.now());
+    }
+    function visibility() {
+      if (document.visibilityState === "hidden") suspend();
+      else resume();
+    }
     const interval = setInterval(() => session.tick(performance.now()), 25);
     window.addEventListener("keydown", key);
     window.addEventListener("keyup", key);
-    window.addEventListener("blur", blur);
+    window.addEventListener("blur", session.releaseKeyboard);
+    window.addEventListener("focus", resume);
+    window.addEventListener("pagehide", suspend);
+    window.addEventListener("pageshow", resume);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       clearInterval(interval);
       window.removeEventListener("keydown", key);
       window.removeEventListener("keyup", key);
-      window.removeEventListener("blur", blur);
+      window.removeEventListener("blur", session.releaseKeyboard);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pagehide", suspend);
+      window.removeEventListener("pageshow", resume);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [session]);

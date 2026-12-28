@@ -1,3 +1,4 @@
+import { describeFrame } from "./placement-diagnostics";
 import { createTimingSetup, type SetupAction, type VerifiedSetup } from "../calibration/timing-setup";
 import type { TimerSession } from "../timer/session";
 import { createTrialRecorder } from "./trial";
@@ -9,7 +10,7 @@ import { sensors } from "../calibration/geometry";
 import { createContactClassifier, type ContactObservation } from "./contact";
 
 type Reading = ReturnType<ReturnType<typeof createContactClassifier>["read"]>;
-export type Snapshot = ReturnType<ReturnType<typeof createTimingSetup>["snapshot"]> & { reading: Reading; history: string[]; now: number };
+export type Snapshot = ReturnType<ReturnType<typeof createTimingSetup>["snapshot"]> & { diagnosis: ReturnType<typeof describeFrame>; transition?: ReturnType<typeof describeFrame>; reading: Reading; history: string[]; now: number };
 
 export function useContact(profile: CalibrationProfile | VirtualSetup | null, stream: MediaStream | null, timer: TimerSession, draft: boolean) {
   const [trial] = useState(createTrialRecorder);
@@ -56,8 +57,18 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
       }
       last = reading;
     }
+    let transition: ReturnType<typeof describeFrame> | undefined;
+    let previousPhase = "";
+    let latency = 0;
     function publish(now: number) {
-      setSnapshot({ reading: last, history, now, ...setup.snapshot(now) });
+      const state = setup.snapshot(now);
+      const diagnosis = describeFrame(last, state, timer, now, latency, setup.reference());
+      const phase = diagnosis.stage + " " + diagnosis.phase;
+      if (previousPhase !== phase) {
+        transition = diagnosis;
+        previousPhase = phase;
+      }
+      setSnapshot({ reading: last, history, now, ...state, diagnosis, transition });
     }
     function clear(reason: string) {
       setup.interrupt();
@@ -74,9 +85,14 @@ export function useContact(profile: CalibrationProfile | VirtualSetup | null, st
       const now = performance.now();
       if (frame.frame.observedAtMs < Math.max(start, trialStart)) return;
       if (trial.tick(frame.frame.observedAtMs, timer)) { timer.trialStarted(); classifier.reset(); }
+      latency = frame.frameToResultMs;
       track(classifier.observe(frame, now, setup.reference()));
+      const priorTest = setup.testPhase();
       setup.observe(last, frame.frame.observedAtMs, now, frame.frame.discontinuity, frame.hands.length === 2);
-      if (!setup.verified() && !timer.snapshot().diagnostic) return;
+      if (!setup.verified() && !timer.snapshot().diagnostic) {
+        if (priorTest !== setup.testPhase()) publish(now);
+        return;
+      }
       const phase = timer.snapshot().timer.phase;
       if (frame.frame.discontinuity) timer.cameraLost("Camera timeline changed");
       else timer.observe(last, frame.frame.observedAtMs, now, frame.frame.height / frame.frame.width, frame.completedAtMs);

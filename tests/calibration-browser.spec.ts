@@ -17,6 +17,12 @@ async function tracking(page: Page, reach = 0.1, immediate = false, delay = 0) {
         for (const hand of hands) for (const point of hand.landmarks) point.y -= shift;
         if (data.pose === "hidden") hands.length = 0;
         if (data.pose === "same") hands[1].landmarks = hands[0].landmarks;
+        if (data.pose === "palms-up") {
+          for (const hand of hands) {
+            for (const point of hand.worldLandmarks) point.x *= -1;
+            for (const point of hand.landmarks) point.x = 2 * hand.landmarks[0].x - point.x;
+          }
+        }
         if (data.pose === "tilt") {
           for (const point of hands[1].worldLandmarks) [point.y, point.z] = [-point.z, point.y];
         }
@@ -933,7 +939,7 @@ test.describe("setup recovery", () => {
           await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
         }
         const action = button(page, name);
-        await expect(action).toBeEnabled();
+        await expect(action).toBeEnabled({ timeout: name === "Test timing" ? 10000 : 5000 });
         await expect(page.getByLabel("Setup progress")).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (width > 960) {
@@ -986,5 +992,63 @@ test("Precision validates rest, hover and release before saving a verified setup
   await page.reload();
   await button(page, "Set up camera timing").click();
   await expect(page.getByLabel("Timer status")).toContainText("armed");
+  await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
+});
+
+test("guided diagnostics copy derived measurements without camera or account data", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await syntheticCamera(page);
+  await tracking(page);
+  await page.goto("/");
+  await button(page, "Set up camera timing").click();
+  await button(page, "Position sensors").click();
+  await button(page, "Continue").click();
+  await page.getByText("Virtual sensor diagnostics").click();
+  await expect(page.getByText(/Index · pass/).first()).toBeVisible();
+  await page.screenshot({ path: ".local/validation/workspace/sensor-diagnostics.png", fullPage: true });
+  await button(page, "Freeze in 3 seconds").click();
+  await expect(button(page, "Resume live readings")).toBeVisible();
+  await page.evaluate(() => Reflect.set(window, "pose", "hidden"));
+  await button(page, "Capture flat hands").click();
+  await expect(page.getByLabel("Setup prompt")).toContainText("Get ready");
+  await button(page, "Copy diagnostic snapshot").click();
+  await expect(page.getByText("Snapshot copied")).toBeVisible();
+  const data = await page.evaluate(() => navigator.clipboard.readText());
+  expect(data).not.toMatch(/landmark|deviceId|password|email|account|video|polygon|token/i);
+  const snapshot = JSON.parse(data);
+  expect(snapshot.diagnosis.stage).toBe("capture");
+  expect(snapshot.diagnosis.left.fingers).toHaveLength(4);
+  expect(snapshot.diagnosis.left).toMatchObject({ space: "world", label: "Right", facing: 1, normal: [0, 0, -1] });
+  expect(snapshot.diagnosis.right).toMatchObject({ space: "world", label: "Left", facing: 1, normal: [0, 0, 1] });
+  expect(snapshot.diagnosis.convention).toContain("Left +Z or Right -Z");
+  expect(snapshot.diagnosis.right.minimumPercent).toBe(90);
+  expect(snapshot.thresholds.anatomy.fingers).toBe(3);
+  expect(snapshot.transition.phase).toBe("idle");
+});
+
+test("an inverted saved reference requires recapture and upside-down hands get specific guidance", async ({ page }) => {
+  await syntheticCamera(page);
+  await tracking(page, 0.15, true);
+  await page.goto("/");
+  await page.evaluate(({ camera, reference }) => {
+    for (const hand of [reference.left, reference.right]) hand.normal[2] *= -1;
+    localStorage.setItem("cuber_vision.flat.v1", JSON.stringify({ camera, reference, verified: true, profile: "standard" }));
+    Reflect.set(window, "pose", "palms-up");
+  }, { camera: contactProfile().camera, reference: flatReference });
+  await button(page, "Set up camera timing").click();
+  await expect(page.getByText(/Recapture with palms down/).last()).toBeVisible();
+  await button(page, "Position sensors").click();
+  await button(page, "Continue").click();
+  await button(page, "Capture flat hands").click();
+  await expect(page.locator("#camera-panel").getByText("Turn palm down", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Left sensor · Turn palm down.", { exact: true })).toBeVisible();
+  await expect(button(page, "Test timing")).toHaveCount(0);
+  await page.evaluate(() => Reflect.set(window, "pose", ""));
+  await button(page, "Test timing").click();
+  await expect(page.getByLabel("Setup prompt")).toContainText("Lift either hand");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 1));
+  await expect(page.getByLabel("Setup prompt")).toContainText("Return both hands");
+  await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
+  await button(page, "Save and begin solving").click();
   await expect(page.getByText("0 solves", { exact: true })).toBeVisible();
 });
