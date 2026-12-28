@@ -10,6 +10,7 @@ export type CameraTestWindow = Window & { cameraTest: CameraTestState };
 
 export async function syntheticCamera(page: Page, options: { error?: string; delayed?: boolean; fallback?: boolean; playbackError?: boolean; width?: number; height?: number; reportedWidth?: number; reportedHeight?: number } = {}) {
   await page.addInitScript((options) => {
+    Object.defineProperty(navigator, "mediaDevices", { value: navigator.mediaDevices, configurable: true });
     const calls: MediaStreamConstraints[] = [];
     const pending: (() => void)[] = [];
     let current: MediaStreamTrack | null = null;

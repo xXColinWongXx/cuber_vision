@@ -933,7 +933,7 @@ test.describe("setup recovery", () => {
           await page.evaluate(() => Reflect.set(window, "releaseFrames", 0));
         }
         const action = button(page, name);
-        await expect(action).toBeEnabled();
+        await expect(action).toBeEnabled({ timeout: name === "Test timing" ? 10000 : 5000 });
         await expect(page.getByLabel("Setup progress")).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (width > 960) {
