@@ -5,14 +5,14 @@ import type { Feature } from "./virtual-sensor";
 type Vector = [number, number, number];
 type Point = { x: number; y: number; z: number };
 type Hand = HandObservation["hands"][number];
-type Finger = { pip: number; dip: number; reach: number; forward: number; depth: number; extended: boolean };
-export type Flat = { normal: Vector; label: string; shape?: { version: 2; depth: number[]; tolerance: number[] } };
-export const anatomy = { handedness: 0.6, facing: 0.25, reach: 0.89, forward: 0.6, depth: 0.7, curl: 90, fingers: 3, opposition: 145 };
+type Finger = { mcp: number; pip: number; dip: number; reach: number; forward: number; depth: number; extended: boolean };
+export type Flat = { normal: Vector; label: string; space?: "world" | "image"; shape?: { version: 2; depth: number[]; tolerance: number[] } };
+export const anatomy = { handedness: 0.6, facing: 0.25, axisSine: 0.5, minBoneWidths: 0.04, maxBoneWidths: 1, reach: 0.89, forward: 0.6, depth: 0.7, curl: 90, fingers: 3, opposition: 145 };
 
 export type Reference = Record<Sensor, Flat>;
 export type Placement = {
   id: number; inside: boolean; label: string; deviation: number | null;
-  fingers?: Finger[]; facing?: number; similarity?: number[];
+  fingers?: Finger[]; facing: number; spaceMismatch?: boolean; similarity?: number[];
   curls: number[]; extended: number; assigned: boolean; matched: boolean;
 };
 type Sample = { motion?: { entry: number }; feature?: Feature; placement?: Placement; fresh: boolean; observedAtMs: number | null; reason?: string };
@@ -33,11 +33,26 @@ export function degrees(a: Vector, b: Vector) {
   return Math.acos(Math.max(-1, Math.min(1, dot(unit(a), unit(b))))) * 180 / Math.PI;
 }
 
-export function posture(hand: Hand) {
+export function signedFacing(label: string, normal: Vector) {
+  return label === "Left" ? normal[2] : -normal[2];
+}
+
+export function posture(hand: Hand, aspect: number, useImage = false) {
   const p = hand.worldLandmarks;
   const category = hand.handedness[0];
   if (p.length !== 21 || !category || !(category.score >= anatomy.handedness) || !["Left", "Right"].includes(category.categoryName) ||
     p.some(v => !v || ![v.x, v.y, v.z].every(Number.isFinite))) return null;
+  const world = measure(p, category.categoryName);
+  if (!world) return null;
+  if (typeof world !== "string" && !useImage) return { ...world, space: "world" as const };
+  const points = hand.landmarks;
+  if (points.length !== 21 || points.some(v => !v || ![v.x, v.y, v.z].every(Number.isFinite))) return null;
+  const image = measure(points.map(({ x, y, z }) => ({ x, y: y * aspect, z })), category.categoryName);
+  if (!image || typeof image === "string") return null;
+  return { ...image, space: "image" as const, fallback: typeof world === "string" ? world : "paired image geometry" };
+}
+
+function measure(p: Point[], label: string) {
   const across = delta(p[5], p[17]);
   const forward: Vector = [0, 0, 0];
   for (const k of [5, 9, 13, 17]) {
@@ -49,13 +64,17 @@ export function posture(hand: Hand) {
   const direction = unit(forward);
   const [x, y, z] = unit(across), [a, b, c] = direction;
   const cross: Vector = [y * c - z * b, z * a - x * c, x * b - y * a];
-  if (!(Math.hypot(...cross) > 0.5)) return null;
+  const separation = Math.hypot(...cross);
+  if (!separation) return null;
+  if (separation <= anatomy.axisSine) return "unreliable palm plane";
   const normal = unit(cross);
   const fingers: Finger[] = [];
+  let oversized = false;
   for (const k of [5, 9, 13, 17]) {
     const bones = [k, k + 1, k + 2].map(i => delta(p[i], p[i + 1]));
     const lengths = bones.map(v => Math.hypot(...v));
-    if (lengths.some(n => n < width * 0.04 || n > width)) return null;
+    if (lengths.some(n => n < width * anatomy.minBoneWidths)) return null;
+    if (lengths.some(n => n > width * anatomy.maxBoneWidths)) oversized = true;
     const pip = degrees(bones[0], bones[1]), dip = degrees(bones[1], bones[2]);
     const tip = delta(p[k], p[k + 3]);
     const length = lengths.reduce((sum, v) => sum + v, 0);
@@ -64,10 +83,11 @@ export function posture(hand: Hand) {
     const depth = dot(tip, normal) / length;
     const extended = reach >= anatomy.reach && advance >= anatomy.forward &&
       Math.abs(depth) <= anatomy.depth && pip + dip <= anatomy.curl;
-    fingers.push({ pip, dip, reach, forward: advance, depth, extended });
+    fingers.push({ mcp: degrees(direction, bones[0]), pip, dip, reach, forward: advance, depth, extended });
   }
+  if (oversized) return "segment exceeds palm width";
   const curls = fingers.map(f => f.pip + f.dip);
-  return { normal, label: category.categoryName, curls, fingers, facing: Math.abs(normal[2]),
+  return { normal, label, curls, fingers, facing: signedFacing(label, normal),
     extended: fingers.filter(f => f.extended).length };
 }
 
@@ -76,8 +96,9 @@ function openHand(p: Pick<Placement, "extended" | "curls">) {
     p.curls.every(n => Number.isFinite(n) && n >= 0 && n <= 360);
 }
 
-export function postureIssue(p: Placement) {
-  if (p.facing !== undefined && p.facing < anatomy.facing) return "palm edge-on";
+export function postureIssue(p: Pick<Placement, "extended" | "curls" | "fingers" | "facing">) {
+  if (!(Math.abs(p.facing) >= anatomy.facing)) return "palm edge-on";
+  if (p.facing < 0) return "palm facing up";
   if (openHand(p)) return "";
   if (p.fingers && p.fingers.filter(f => f.reach < anatomy.reach || f.pip + f.dip > anatomy.curl).length >= 2)
     return "curled fingers";
@@ -102,9 +123,11 @@ export function sensorIssue(sample: Sample, time: number, threshold?: number) {
   const issue = fitIssue(sample, time, threshold);
   if (issue) return issue;
   const p = sample.placement!;
+  const posture = postureIssue(p);
+  if (posture === "palm facing up") return posture;
+  if (p.spaceMismatch) return "reference geometry unavailable";
   if (p.deviation !== null && !p.matched) return "hand differs from reference";
   if (p.deviation !== null && !(p.deviation >= 0 && p.deviation <= tiltLimit)) return "palm tilted or inverted";
-  const posture = postureIssue(p);
   if (posture) return posture;
   if (p.deviation === null) return "Capture flat hands";
   if (p.similarity && p.similarity.filter((d, i) => d <= 1 && p.fingers?.[i].extended).length < anatomy.fingers)

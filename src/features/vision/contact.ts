@@ -17,7 +17,7 @@ type State = "active" | "contact" | "released" | "unknown";
 type Metrics = { x: number; y: number; width: number; angle: number; overlap: number; speed: number | null; inside: boolean; polygon?: Point[]; rest?: number; hover?: number };
 export type ContactObservation = {
   restMatch?: boolean;
-  handednessScore?: number;
+  handednessScore?: number; detectedLabel?: string; fallback?: string;
   candidates?: { id: number; area: number; inside: boolean }[];
   placement?: Placement; flat?: Flat;
   feature?: Feature;
@@ -55,6 +55,7 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
   const limits = standard ? { ...precision, ...virtualLimits } : precision;
   const references = "references" in profile ? profile.references : null;
   let gap = false;
+  let useImage = false;
   let session = -1, sequence = -1, time = -Infinity, media = -Infinity;
 
   function channel(sensor: Sensor) {
@@ -120,7 +121,11 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
     return { reset, evaluate, prior: () => prior, read: () => result };
   }
   const channels = { left: channel("left"), right: channel("right") };
-  function reset(reason?: string) { channels.left.reset(reason); channels.right.reset(reason); }
+  function reset(reason?: string) {
+    useImage = false;
+    channels.left.reset(reason);
+    channels.right.reset(reason);
+  }
   function read(now: number) {
     if (now - time > limits.ageMs || now < time) reset("Stale observation");
     return { left: channels.left.read(), right: channels.right.read() };
@@ -168,6 +173,14 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
     const options = { left: candidates("left"), right: candidates("right") };
     const assigned = validRegions(profile.regions) &&
       new Set(observation.hands.map(hand => hand.detectionIndex)).size === observation.hands.length;
+    const image = reference ? reference.left.space === "image" : useImage;
+    const poses = observation.hands.map(hand => posture(hand, aspect, image));
+    if (!reference && !image && poses.some(p => p?.space === "image")) {
+      useImage = true;
+      for (const [i, pose] of poses.entries()) {
+        if (pose?.space === "world") poses[i] = posture(observation.hands[i], aspect, true);
+      }
+    }
     for (const sensor of sensors) {
       const own = options[sensor], other = options[sensor === "left" ? "right" : "left"];
       const ambiguous = own.length > 1 || (own.length === 1 && other.includes(own[0]));
@@ -184,18 +197,22 @@ export function createContactClassifier(profile: CalibrationProfile | VirtualSet
         }] : []);
         continue;
       }
-      const hand = observation.hands[detected.indexOf(palm)];
-      const pose = posture(hand);
+      const index = detected.indexOf(palm);
+      const hand = observation.hands[index];
+      const ref = reference?.[sensor];
+      const pose = poses[index];
       const reading = channels[sensor].read();
+      reading.detectedLabel = hand.handedness[0]?.categoryName;
       reading.handednessScore = hand.handedness[0]?.score;
       if (pose && reading.metrics) {
         const { normal, label, curls, extended, fingers, facing } = pose;
-        const ref = reference?.[sensor];
-        const shape = ref?.shape;
+        const sameSpace = (ref?.space ?? "world") === pose.space;
+        const shape = sameSpace ? ref?.shape : undefined;
         const similarity = shape && fingers.map((f, i) => Math.abs(f.depth - shape.depth[i]) / shape.tolerance[i]);
-        reading.flat = { normal, label };
+        if (pose.space === "image") reading.fallback = pose.fallback;
+        reading.flat = { normal, label, space: pose.space };
         reading.placement = { id: hand.detectionIndex, assigned, fingers, facing, similarity, inside: reading.metrics.inside, label, curls, extended,
-          matched: ref?.label === label, deviation: ref ? degrees(normal, ref.normal) : null };
+          spaceMismatch: !!ref && !sameSpace, matched: ref?.label === label && sameSpace, deviation: ref && sameSpace ? degrees(normal, ref.normal) : null };
       }
     }
     return read(now);
