@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { useIdentity } from "./use-identity";
 import styles from "./account.module.css";
 
@@ -32,11 +32,13 @@ export function AccountControl({ identity, refresh, disabled, pause }: Props) {
   const screen = user ? view === "login" || view === "register" ? "settings" : view : view === "register" ? view : "login";
   const register = screen === "register";
   const initials = user?.name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+  useLayoutEffect(() => {
+    if (opened) heading.current?.focus();
+  }, [opened, screen]);
   function navigate(next: View, message = "") {
     setView(next);
     setError("");
     setNotice(message);
-    requestAnimationFrame(() => heading.current?.focus());
   }
   function open() {
     pause(true);

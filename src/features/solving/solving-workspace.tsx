@@ -194,7 +194,7 @@ export function SolvingWorkspace() {
   }
   useLayoutEffect(() => {
     session.usePractice(practice);
-    return () => { if (practice.snapshot().storage === "local") practice.close(); };
+    return () => practice.close(practice.snapshot().storage !== "local");
   }, [practice, session]);
   const audio = useRef<AudioContext | null>(null);
   useEffect(() => () => { session.warnings(); void audio.current?.close(); }, [session]);
