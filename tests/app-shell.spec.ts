@@ -1,13 +1,13 @@
 import { openSettings } from "./support/settings";
 import { expect, test } from "@playwright/test";
 
-test("loads an honest inactive workspace without camera access or external requests", async ({ page }) => {
+test("loads an honest inactive workspace without camera access or external requests", async ({ page, baseURL }) => {
   const externalRequests: string[] = [];
   const pageErrors: string[] = [];
   let cameraRequests = 0;
 
   page.on("request", (request) => {
-    if (new URL(request.url()).origin !== "http://127.0.0.1:3100") {
+    if (new URL(request.url()).origin !== new URL(baseURL!).origin) {
       externalRequests.push(request.url());
     }
   });
@@ -39,9 +39,9 @@ test("loads an honest inactive workspace without camera access or external reque
   expect(pageErrors).toEqual([]);
 });
 
-test("supports keyboard navigation to the main workspace", async ({ page }) => {
+test("supports keyboard navigation to the main workspace", async ({ page, browserName }) => {
   await page.goto("/");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   const skipLink = page.getByRole("link", { name: "Skip to workspace" });
   await expect(skipLink).toBeFocused();
   await expect(skipLink).toBeInViewport();
