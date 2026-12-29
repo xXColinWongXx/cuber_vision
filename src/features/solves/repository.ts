@@ -13,12 +13,18 @@ export type Library = Workspace & { sessions: Session[] };
 export type Change = {
   workspace: Workspace;
   session?: Header;
+  previousName?: string;
+  previousPenalty?: Result["penalty"];
+  created?: boolean;
+  deletionToken?: string;
   removeSession?: string;
+  confirmedSolves?: string[];
   insert?: Result;
   edit?: Result;
   remove?: string;
 };
 export interface PracticeRepository {
+  cloud?: import("./sync").CloudRepository;
   open(): Promise<Library | null>;
   history(session: Header): Promise<Result[]>;
   commit(change: Change): Promise<void>;
