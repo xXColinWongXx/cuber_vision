@@ -12,7 +12,7 @@ if (!target || !["postgres:", "postgresql:"].includes(target.protocol) || !targe
 const sql = postgres(target.href, { ssl: "verify-full", prepare: false, max: 1 });
 try {
   await migrate(drizzle(sql), { migrationsFolder: "./drizzle" });
-  console.log("Authentication migrations complete.");
+  console.log("Database migrations complete.");
 } catch {
   console.error("Migration failed. Check the development target and database permissions.");
   process.exitCode = 1;
