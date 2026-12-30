@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type { useIdentity } from "./use-identity";
 import styles from "./account.module.css";
 
-type Props = ReturnType<typeof useIdentity> & { disabled: boolean; pause: (active: boolean) => void };
+type Props = ReturnType<typeof useIdentity> & { sync?: string; retry: () => void; disabled: boolean; pause: (active: boolean) => void };
 const titles = { login: "Sign in", register: "Create account", settings: "Account settings", password: "Change password", delete: "Delete account" };
 type View = keyof typeof titles;
 
@@ -20,7 +20,7 @@ function Password({ name, label }: { name: string; label: string }) {
   </div>;
 }
 
-export function AccountControl({ identity, refresh, disabled, pause }: Props) {
+export function AccountControl({ identity, refresh, disabled, pause, sync, retry }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [opened, setOpened] = useState(false);
@@ -114,7 +114,7 @@ export function AccountControl({ identity, refresh, disabled, pause }: Props) {
       {opened && identity?.configured && <form key={screen + user?.id} onSubmit={submit}>
         <fieldset disabled={pending}>
           {!user && <>
-            <p>Guest practice stays separate. Signing in opens your own local history on this browser. No cloud backup.</p>
+            <p>Guest practice stays separate. Signed-in sessions and solves sync across devices.</p>
             {register && <label>Display name<input name="name" autoComplete="nickname" required maxLength={60}/></label>}
             <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254}/></label>
             <Password name={register ? "newPassword" : "password"} label="Password"/>
@@ -127,7 +127,9 @@ export function AccountControl({ identity, refresh, disabled, pause }: Props) {
             <label>Display name<input name="name" required maxLength={60} defaultValue={user.name} autoComplete="nickname"/></label>
             <button className="primary">Save name</button>
             {user.password && <button type="button" onClick={() => navigate("password")}>Change password</button>}
-            <p>Solves stay in this browser. Sign out to return to guest history. Use Settings → Data for backups.</p>
+            <p role="status">{sync ?? "Waiting for local storage"}</p>
+            {sync && <button type="button" onClick={retry}>Sync now</button>}
+            <p>Sign out to return to guest history. Use Settings → Data for backups and guest imports.</p>
             <button type="button" onClick={() => action("sign-out")}>Sign out</button>
             {user.password && <button className={styles.danger} type="button" onClick={() => navigate("delete")}>Delete account</button>}
           </>}
