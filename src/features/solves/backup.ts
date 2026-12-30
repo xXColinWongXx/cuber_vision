@@ -15,7 +15,7 @@ function fields(value: object, keys: string) {
 }
 
 function text(value: string, limit: number) {
-  return typeof value === "string" && value.length <= limit && value.trim() && !value.includes("\0");
+  return typeof value === "string" && value.length <= limit && value.trim() && !/[\uD800-\uDFFF]/u.test(value) && !value.includes("\0");
 }
 
 function notation(value: string) {

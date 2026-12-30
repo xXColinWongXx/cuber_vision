@@ -17,7 +17,9 @@ export function useIdentity() {
       if (request === sequence.current) setIdentity(next);
       return next;
     } catch {
-      if (request === sequence.current) setIdentity({ configured: false, user: null, unavailable: true });
+      if (request === sequence.current) setIdentity(current =>
+        !announce && !navigator.onLine && current?.user && Date.parse(current.user.expiresAt) > Date.now()
+          ? current : { configured: false, user: null, unavailable: true });
     }
   }, []);
   useEffect(() => {
@@ -25,7 +27,7 @@ export function useIdentity() {
     const resume = (event: PageTransitionEvent) => { if (event.persisted) check(); };
     if (typeof BroadcastChannel !== "undefined") {
       channel.current = new BroadcastChannel("cuber-vision-identity");
-      channel.current.onmessage = () => void refresh();
+      channel.current.onmessage = () => { setIdentity({ configured: false, user: null }); void refresh(); };
     }
     let active = true;
     queueMicrotask(() => {

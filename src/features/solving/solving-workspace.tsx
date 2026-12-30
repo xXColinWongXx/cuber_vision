@@ -156,16 +156,15 @@ function TimingDetails({ session }: { session: TimerSession }) {
 export function SolvingWorkspace() {
   const accounts = useIdentity();
   const owner = accounts.identity?.user?.id ?? null;
-  const [scope, setScope] = useState(() => ({ owner: undefined as string | null | undefined, recovery: new Map<string | null, Practice>(), practice: createPractice(undefined, browserPractice()) }));
+  const [scope, setScope] = useState(() => ({ owner: null as string | null, recovery: new Map<string | null, Practice>(), practice: createPractice(undefined, browserPractice()) }));
   const { practice } = scope;
   const identified = !!accounts.identity;
   useEffect(() => {
-    if (!identified) return;
     void practice.prepare();
     const close = (event: PageTransitionEvent) => { if (!event.persisted) practice.close(); };
     window.addEventListener("pagehide", close);
     return () => window.removeEventListener("pagehide", close);
-  }, [practice, identified]);
+  }, [practice]);
   const book = useSyncExternalStore(practice.subscribe, practice.snapshot, practice.snapshot);
   useEffect(() => {
     const hasRecovery = [...scope.recovery.values()].some(store => store.snapshot().sessions.some(s => s.count));
@@ -174,6 +173,10 @@ export function SolvingWorkspace() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [book.storage, book.loading, book.sessions, scope.recovery]);
+  const available = book.storage !== "temporary";
+  useEffect(() => {
+    if (owner && scope.owner === owner && available) return practice.connect(owner);
+  }, [owner, scope.owner, practice, available]);
   const [session] = useState(() => createTimerSession(undefined, practice));
   const { timer, inspection, mode, diagnostic, holds, settings } = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
   useTimerInput(session);
@@ -185,9 +188,9 @@ export function SolvingWorkspace() {
   const holdMs = holds[timer.method];
   const busy = inProgress(timer) || inspection !== null || diagnostic;
   const switching = identified && owner !== scope.owner;
-  if (switching && !busy && (scope.owner === undefined || !book.loading) && book.storage !== "saving") {
+  if (switching && !busy && !book.loading && book.storage !== "saving") {
     const recovery = new Map(scope.recovery);
-    if (scope.owner !== undefined && book.storage !== "local") recovery.set(scope.owner, practice);
+    if (book.storage !== "local") recovery.set(scope.owner, practice);
     const next = recovery.get(owner) ?? createPractice(undefined, browserPractice(owner));
     recovery.delete(owner);
     setScope({ owner, practice: next, recovery });
@@ -263,7 +266,7 @@ export function SolvingWorkspace() {
   }
   return (
     <main id="workspace" className={styles.workspace} tabIndex={-1}>
-      <PracticeControls switching={switching} account={<AccountControl {...accounts} disabled={busy || switching || book.storage === "saving"} pause={session.editing} />} practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
+      <PracticeControls switching={switching} account={<AccountControl sync={book.storage === "local" ? book.sync : undefined} retry={practice.syncNow} {...accounts} disabled={busy || switching || book.storage === "saving"} pause={session.editing} />} practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
       <div className={styles.practiceSurface}>
         <section id="timer-panel" className={styles.timer} aria-labelledby="timer-heading" data-phase={timer.phase} data-inspection-ready={inspectionReady}>
           <h2 id="timer-heading" className="sr-only">Timer</h2>
@@ -348,7 +351,7 @@ export function SolvingWorkspace() {
             <label><input type="checkbox" checked={diagram} onChange={event => setDiagram(event.target.checked)} />Scramble diagram</label>
           </section>
         </div>
-        {!switching && <DataSettings key={scope.owner ?? "guest"} practice={practice} book={book} busy={busy} onRestore={() => session.reset()} />}
+        {!switching && <DataSettings owner={owner} key={scope.owner ?? "guest"} practice={practice} book={book} busy={busy} onRestore={() => session.reset()} />}
         <section><h3>Advanced diagnostics</h3>
           <details className={styles.diagnostics} onToggle={event => setInspect(event.currentTarget.open)}>
             <summary>Timer diagnostics</summary>

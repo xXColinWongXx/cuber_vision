@@ -1,3 +1,4 @@
+import { synchronize } from "./sync";
 import { header, type Change, type Library, type PracticeRepository, type Preferences } from "./repository";
 import type { Solve, Timer } from "../timer/engine";
 
@@ -48,10 +49,11 @@ export type Result = Omit<Solve, "start" | "stop" | "elapsedMs"> & {
 export type Session = { id: string; name: string; puzzle: Puzzle; createdAt: string; updatedAt: string; count: number; solves: Result[] };
 type Attempt = Scramble & { id: string; sessionId: string };
 type State = {
+  sync?: string;
   loading: boolean; storage: "local" | "saving" | "temporary" | "conflict" | "failed";
   preferences: Preferences;
   sessions: Session[]; active: Session; current: Scramble | null; previous: Scramble | null;
-  error: boolean; locked: boolean; undo: { solve: Result; index: number } | null;
+  error: boolean; locked: boolean; undo: { solve: Result; token?: string } | null;
 };
 
 export function inspectionPenalty(ms: number): Penalty {
@@ -83,11 +85,40 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
   let spare: Scramble | null = null;
   let revision = 0, busy = false, ready = false, writing = false;
   let paused = false;
+  let cloud: ReturnType<typeof synchronize> | undefined;
+  let refreshNeeded = false;
+  async function refresh() {
+    if (!repository?.cloud || paused) return;
+    refreshNeeded = true;
+    if (state.locked || state.storage !== "local") return;
+    const before = state;
+    const data = await repository.open();
+    if (paused || !data) return;
+    if (before.active !== state.active || state.locked || state.storage !== "local") return;
+    refreshNeeded = false;
+    const sessions = data.sessions;
+    let active = sessions.find(s => s.id === state.active.id);
+    if (!active) {
+      active = sessions.find(s => s.id === data.activeId)!;
+      revision++;
+      spare = null;
+      publish({ sessions, active, current: null, previous: null, undo: null, error: false });
+      void fill();
+    } else {
+      if (active.solves.length !== active.count) {
+        active.solves = await repository.history(header(active));
+        if (paused || before.active !== state.active || state.locked) return;
+      }
+      publish({ sessions, active, undo: state.undo && active.solves.some(s => s.id === state.undo?.solve.id) ? null : state.undo });
+    }
+  }
   let opening: Promise<void> | undefined;
   const pending: Change[] = [];
   function publish(change: Partial<State>) {
     state = { ...state, ...change };
     listeners.forEach(listener => listener());
+    if (refreshNeeded && (change.locked === false || change.storage === "local") && !state.locked && state.storage === "local")
+      queueMicrotask(() => void refresh().catch(() => cloud?.changed()));
   }
   function workspace() {
     const { active, current, previous, preferences } = state;
@@ -98,11 +129,15 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     writing = true;
     if (state.storage !== "saving") publish({ storage: "saving" });
     try {
+      let changed = false;
       while (pending.length) {
+        const change = pending[0];
+        changed ||= !!(change.insert || change.edit || change.remove || change.removeSession || change.created || change.previousName);
         await repository.commit(pending[0]);
         pending.shift();
       }
       publish({ storage: "local" });
+      if (changed) cloud?.changed();
     } catch (error) {
       publish({ storage: error instanceof Error && error.message === "conflict" ? "conflict" : "failed" });
     } finally { writing = false; }
@@ -114,6 +149,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     publish(save ? { ...change, storage: "saving" } : change);
     const removed = change.sessions && previous.active.id && !state.sessions.some(s => s.id === previous.active.id);
     pending.push({ workspace: workspace(), session: change.active ? header(change.active) : undefined,
+      confirmedSolves: removed && repository?.cloud ? previous.active.solves.map(s => s.id) : undefined,
       removeSession: removed ? previous.active.id : undefined, ...mutation });
     if (save) queueMicrotask(() => void flush());
   }
@@ -154,8 +190,9 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     revision++;
     publish({ locked: true, loading: true, storage: "saving" });
     try {
-      await repository.replace(data);
-      load(data);
+      await repository.replace(repository.cloud ? { ...workspace(), sessions: data.sessions } : data);
+      load(repository.cloud ? (await repository.open())! : data);
+      cloud?.changed();
       void fill();
       return true;
     } catch (error) {
@@ -188,7 +225,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     update({ current, previous: state.current ?? state.previous, error: false, ...change }, mutation);
     void fill();
   }
-  async function activate(active: Session, sessions = state.sessions) {
+  async function activate(active: Session, sessions = state.sessions, created = false) {
     if (state.locked) return;
     revision++;
     spare = null;
@@ -203,13 +240,13 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
         return;
       }
     }
-    update({ active, sessions, loading: false, locked: false, previous: null, current: null, undo: null, error: false });
+    update({ active, sessions, loading: false, locked: false, previous: null, current: null, undo: null, error: false }, { created });
     void fill();
   }
   function create(puzzle: Puzzle, name: string, sessions = state.sessions) {
     if (state.locked || !name.trim()) return;
     const active = newSession(puzzle, name);
-    activate(active, [...sessions, active]);
+    activate(active, [...sessions, active], true);
   }
   return {
     snapshot: () => state,
@@ -220,8 +257,20 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
       if (repository && !opening) opening = initialize();
       return opening ? opening.then(fill) : fill();
     },
+    connect(owner: string) {
+      if (!repository?.cloud) return;
+      cloud?.stop();
+      const connection = synchronize(owner, repository.cloud, refresh, sync => publish({ sync }));
+      cloud = connection;
+      return () => {
+        connection.stop();
+        if (connection === cloud) cloud = undefined;
+      };
+    },
+    syncNow() { cloud?.retry(); },
     close(keepStorage = false) {
       paused = true;
+      cloud?.stop();
       revision++;
       generator.close?.();
       if (!keepStorage) repository?.close();
@@ -248,7 +297,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     },
     create(name: string) { create(state.active.puzzle, name); },
     rename(name: string) {
-      if (!state.locked && name.trim()) replace({ ...state.active, name: name.trim().slice(0, 60) });
+      if (!state.locked && name.trim()) replace({ ...state.active, name: name.trim().slice(0, 60) }, {}, { previousName: state.active.name });
     },
     deleteSession() {
       const remaining = state.sessions.filter(s => s.id !== state.active.id);
@@ -286,7 +335,7 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
       const solve = state.active.solves.find(s => s.id === solveId);
       if (!solve || solve.rawMs === null || solve.penalty === penalty) return;
       const edit = { ...solve, penalty, updatedAt: new Date().toISOString() };
-      replace({ ...state.active, solves: state.active.solves.map(s => s === solve ? edit : s) }, {}, { edit });
+      replace({ ...state.active, solves: state.active.solves.map(s => s === solve ? edit : s) }, {}, { edit, previousPenalty: solve.penalty });
     },
     remove(solveId: string) {
       if (state.locked) return;
@@ -294,13 +343,15 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
       const index = solves.findIndex(s => s.id === solveId);
       if (index < 0) return;
       const [solve] = solves.splice(index, 1);
-      replace({ ...state.active, solves }, { undo: { solve, index } }, { remove: solveId });
+      const token = repository?.cloud ? crypto.randomUUID() : undefined;
+      replace({ ...state.active, solves }, { undo: { solve, token } }, { remove: solveId, deletionToken: token });
     },
     restore() {
       if (state.locked || !state.undo) return;
       const solves = state.active.solves.slice();
-      solves.splice(state.undo.index, 0, state.undo.solve);
-      replace({ ...state.active, solves }, { undo: null }, { insert: state.undo.solve });
+      solves.push(state.undo.solve);
+      solves.sort((a, b) => a.position - b.position);
+      replace({ ...state.active, solves }, { undo: null }, { insert: state.undo.solve, deletionToken: state.undo.token });
     },
   };
 }

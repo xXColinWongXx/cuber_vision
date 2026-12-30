@@ -54,12 +54,12 @@ const posts: Record<string, string[]> = {
   "delete-user": ["password"],
 };
 
-async function payload(request: Request, path: string) {
+export async function readJson(request: Request, limit: number) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json" ||
-      Number(request.headers.get("content-length")) > 4096) return null;
+      Number(request.headers.get("content-length")) > limit) return null;
   const reader = request.body?.getReader();
   if (!reader) return null;
-  const buffer = new Uint8Array(4096);
+  const buffer = new Uint8Array(limit);
   let size = 0;
   while (true) {
     const { done, value } = await reader.read();
@@ -71,7 +71,11 @@ async function payload(request: Request, path: string) {
     buffer.set(value, size);
     size += value.length;
   }
-  const body = JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+  return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+}
+
+async function payload(request: Request, path: string) {
+  const body = await readJson(request, 4096);
   const keys = posts[path];
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== keys.length ||
       keys.some(k => typeof body[k] !== "string" || !body[k].trim() || body[k].length > (k === "email" ? 254 : 128))) return null;
