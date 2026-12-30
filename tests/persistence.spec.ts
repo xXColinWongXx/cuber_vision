@@ -1,25 +1,11 @@
+import { fixture } from "./support/history";
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { backupJson, historyCsv, parseBackup } from "../src/features/solves/backup";
 import { createPractice } from "../src/features/solves/practice";
 import { initialTimer } from "../src/features/timer/engine";
-import { header, type Change, type Library } from "../src/features/solves/repository";
+import { header, type Change } from "../src/features/solves/repository";
 import { openSettings } from "./support/settings";
-
-function fixture(count: number): Library {
-  const date = "2026-01-02T03:04:05.000Z";
-  return {
-    activeId: "practice",
-    preferences: { method: "keyboard", inspection: false, diagram: false },
-    current: { puzzle: "333", text: "F D" }, previous: { puzzle: "333", text: "R U" },
-    sessions: [{ id: "practice", name: ' =SUM(1,2)"', puzzle: "333", createdAt: date, updatedAt: date, count,
-      solves: Array.from({ length: count }, (_, position) => ({
-        id: "solve-" + position, sessionId: "practice", puzzle: "333", position, scramble: "R U", generator: "cubing@0.66.1",
-        rawMs: 10000 + position, penalty: position ? "none" : "+2", valid: true, method: "keyboard", detection: null,
-        createdAt: date, completedAt: date, updatedAt: date, inspectionMs: 15001, inspectionPenalty: "+2", source: "completed",
-      })) }],
-  };
-}
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const saved = (page: Page) => expect(page.locator("small").filter({ hasText: "Saved in this browser" })).toBeVisible();
