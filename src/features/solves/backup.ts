@@ -109,7 +109,7 @@ function cell(value: string | number | null) {
   return '"' + prefix + raw.replaceAll('"', '""') + '"';
 }
 
-export function historyCsv({ sessions }: Library) {
+export function historyCsv({ sessions }: Pick<Library, "sessions">) {
   const rows = ["Session,Puzzle,Scramble,Raw ms,Penalty,Effective ms,Method,Completed UTC,Inspection ms,Inspection penalty,Source,Solve ID"];
   for (const session of sessions) for (const s of session.solves) {
     rows.push([session.name, events[s.puzzle], s.scramble, s.rawMs, s.penalty, effective(s) ?? "DNF",
