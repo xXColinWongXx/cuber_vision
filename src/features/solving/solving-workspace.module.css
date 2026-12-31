@@ -159,3 +159,4 @@
 .data fieldset { display: flex; gap: 8px; flex-wrap: wrap; }
 .data fieldset p { flex-basis: 100%; color: var(--warning); }
 .data [role=status] { color: var(--foreground); }
+.inactive { color: var(--muted); padding-inline: 12px; font-size: 14px; }

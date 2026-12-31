@@ -266,7 +266,7 @@ export function SolvingWorkspace() {
   }
   return (
     <main id="workspace" className={styles.workspace} tabIndex={-1}>
-      <PracticeControls switching={switching} account={<AccountControl sync={book.storage === "local" ? book.sync : undefined} retry={practice.syncNow} {...accounts} disabled={busy || switching || book.storage === "saving"} pause={session.editing} />} practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
+      <PracticeControls switching={switching} account={<AccountControl sync={book.storage === "local" ? book.sync : undefined} retry={practice.syncNow} {...accounts} disabled={busy || switching || (!!accounts.identity?.configured && book.storage === "saving")} pause={session.editing} />} practice={practice} book={book} show={diagram} setShow={setDiagram} settings={panel} openSettings={() => preferences(!panel)} />
       <div className={styles.practiceSurface}>
         <section id="timer-panel" className={styles.timer} aria-labelledby="timer-heading" data-phase={timer.phase} data-inspection-ready={inspectionReady}>
           <h2 id="timer-heading" className="sr-only">Timer</h2>
@@ -309,7 +309,7 @@ export function SolvingWorkspace() {
         <CameraPreview cameraHold={holds.camera} timer={session} hands={hands} devices={devices} sensorsPanel={sensorsPanel}
           advanced={advanced} onSetup={setSetup} cameraSettings={() => preferences(true, "camera-settings")} />
       </div>
-      {!switching && <SessionHistory key={book.active.id} practice={practice} book={book} />}
+      {!switching && <SessionHistory busy={busy} key={book.active.id} practice={practice} book={book} />}
       <section id="preferences" aria-label="Settings" className={styles.preferences} hidden={!panel} tabIndex={-1}
         onKeyDown={event => { if (event.key === "Escape") preferences(false); }}>
         <div className={styles.panelTitle}><h2>Settings</h2><button onClick={() => preferences(false)}><Icon name="close"/>Close settings</button></div>
