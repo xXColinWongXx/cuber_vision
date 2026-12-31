@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Icon } from "./icon";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { effective, events, type Practice, type Puzzle, type Result } from "../solves/practice";
-import { statistics } from "../solves/statistics";
+import { chronological, statistics } from "../solves/statistics";
 import { formatTime } from "../timer/engine";
 import styles from "./solving-workspace.module.css";
 
@@ -112,8 +112,8 @@ function result(solve: Result) {
   return display(effective(solve)) + (solve.penalty === "+2" ? " (+2)" : "");
 }
 
-export function SessionHistory({ practice, book }: Props) {
-  const { solves } = book.active;
+export function SessionHistory({ practice, book, busy }: Props & { busy: boolean }) {
+  const solves = useMemo(() => book.active.solves.slice().sort(chronological), [book.active.solves]);
   const stats = useMemo(() => statistics(solves), [solves]);
   const latest = solves.at(-1);
   const [offset, setOffset] = useState(0);
@@ -160,6 +160,9 @@ export function SessionHistory({ practice, book }: Props) {
         </div>
       </div>
     </details>
+    {busy || book.locked || book.storage !== "local"
+      ? <span aria-disabled="true" className={styles.inactive}>Analytics</span>
+      : <Link className="action" href="/analytics" replace>Analytics</Link>}
     <small>{storageMessage(book)}</small>
   </section>;
 }

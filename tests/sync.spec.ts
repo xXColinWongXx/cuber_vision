@@ -1,39 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
-import { PGlite } from "@electric-sql/pglite";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
-import { randomBytes, randomUUID } from "node:crypto";
-import { createAccounts, handleAccount } from "../src/lib/auth/service";
-import { handleSync } from "../src/lib/sync/service";
+import { randomUUID } from "node:crypto";
+import { setup } from "./support/accounts";
 import { header } from "../src/features/solves/repository";
 import { backupJson } from "../src/features/solves/backup";
 import type { Operation } from "../src/features/solves/protocol";
 import { fixture } from "./support/history";
 import { openSettings } from "./support/settings";
-
-async function setup(origin: string) {
-  const client = new PGlite();
-  const db = drizzle(client);
-  await migrate(db, { migrationsFolder: "./drizzle" });
-  const service = { db, ...createAccounts({ database: "", secret: randomBytes(32).toString("hex"), origin, google: undefined }, db) };
-  async function account() {
-    const credentials = { email: randomUUID() + "@example.org", password: randomBytes(16).toString("hex") };
-    const headers = { origin, "content-type": "application/json", cookie: "" };
-    const auth = (path: string, body?: object) => handleAccount(new Request(origin + "/api/auth/" + path, {
-      method: body ? "POST" : "GET", headers, body: body && JSON.stringify(body),
-    }), service);
-    await auth("sign-up/email", { ...credentials, name: "Tester" });
-    headers.cookie = (await auth("sign-in/email", credentials)).headers.getSetCookie()[0].split(";")[0];
-    const identity = await (await auth("get-session")).json();
-    const owner = identity.user.id;
-    const post = (body: string, from = origin) => handleSync(new Request(origin + "/api/practice", {
-      method: "POST", headers: { ...headers, origin: from }, body,
-    }), service);
-    const send = (operations: Operation[], cursor = 0) => post(JSON.stringify({ owner, cursor, operations }));
-    return { send, post, identity, owner };
-  }
-  return { client, account };
-}
 
 test("verified owners, bounded batches, duplicate receipts, conflicts, tombstones and exact undo", async () => {
   const { client, account } = await setup("https://practice.example");

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+"use client";
+
+import { createContext, createElement, type ReactNode, useContext, useCallback, useEffect, useRef, useState } from "react";
 
 type User = { id: string; name: string; email: string; password: boolean; emailVerified: boolean; expiresAt: string };
 export type Identity = { configured: boolean; google?: boolean; user: User | null; unavailable?: boolean };
 
-export function useIdentity() {
+function useSession() {
   const [identity, setIdentity] = useState<Identity>();
   const channel = useRef<BroadcastChannel | null>(null);
   const sequence = useRef(0);
@@ -56,4 +58,14 @@ export function useIdentity() {
     return () => clearTimeout(timeout);
   }, [identity, refresh]);
   return { identity, refresh };
+}
+
+const IdentityContext = createContext<ReturnType<typeof useSession> | null>(null);
+
+export function IdentityProvider({ children }: { children: ReactNode }) {
+  return createElement(IdentityContext.Provider, { value: useSession() }, children);
+}
+
+export function useIdentity() {
+  return useContext(IdentityContext)!;
 }

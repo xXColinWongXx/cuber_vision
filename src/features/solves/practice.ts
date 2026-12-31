@@ -167,8 +167,12 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     try {
       const data = await repository!.open();
       ready = true;
-      if (data) load(data);
-      else {
+      if (data) {
+        const undo = state.undo;
+        load(data);
+        if (undo && undo.solve.sessionId === data.activeId && !state.active.solves.some(s => s.id === undo.solve.id))
+          publish({ undo });
+      } else {
         const active = newSession("333", "Practice");
         update({ active, sessions: [active], locked: false, loading: false, storage: "local" });
       }
@@ -254,7 +258,10 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     prepare() {
       paused = false;
-      if (repository && !opening) opening = initialize();
+      if (repository && !opening) {
+        if (!state.loading) publish({ loading: true, locked: true });
+        opening = initialize();
+      }
       return opening ? opening.then(fill) : fill();
     },
     connect(owner: string) {
@@ -273,7 +280,13 @@ export function createPractice(generator: Generator = browserGenerator(), reposi
       cloud?.stop();
       revision++;
       generator.close?.();
-      if (!keepStorage) repository?.close();
+      if (!keepStorage) {
+        repository?.close();
+        if (ready) {
+          opening = undefined;
+          ready = false;
+        }
+      }
     },
     retry: flush, library, importLibrary,
     preferences(change: Partial<Preferences>) {

@@ -1,3 +1,4 @@
+import { IdentityProvider } from "@/features/account/use-identity";
 import type { Metadata } from "next";
 import "./globals.css";
 
@@ -10,10 +11,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body>
-        <a className="skip-link" href="#workspace">
-          Skip to workspace
-        </a>
-        {children}
+        <IdentityProvider>{children}</IdentityProvider>
       </body>
     </html>
   );

@@ -21,6 +21,7 @@ function Password({ name, label }: { name: string; label: string }) {
 }
 
 export function AccountControl({ identity, refresh, disabled, pause, sync, retry }: Props) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [opened, setOpened] = useState(false);
@@ -101,11 +102,15 @@ export function AccountControl({ identity, refresh, disabled, pause, sync, retry
   return <>
     {identity && !disabled && !opened && new URLSearchParams(window.location.search).get("account") === "error" &&
       <span role="alert">Google sign-in failed. Open Account to retry.</span>}
-    <button className={styles.trigger} aria-label={user ? "Account settings" : "Account"} aria-haspopup="dialog"
+    <button ref={trigger} className={styles.trigger} aria-label={user ? "Account settings" : "Account"} aria-haspopup="dialog"
       disabled={disabled} onClick={open}>{user ? initials : "Account"}</button>
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="account-heading"
       onCancel={event => { if (pending) event.preventDefault(); }}
-      onClose={() => { pause(false); setOpened(false); }}>
+      onClose={() => {
+        pause(false);
+        setOpened(false);
+        trigger.current?.focus({ preventScroll: true });
+      }}>
       <h2 id="account-heading" ref={heading} tabIndex={-1}>{!identity ? "Checking account…" : !identity.configured ? "Guest practice" : titles[screen]}</h2>
       {identity && !identity.configured && <>
         <p>{identity.unavailable ? "Accounts are temporarily unavailable. Guest practice is available. Your sign-in may resume when you reconnect." : "Accounts aren’t configured here. You can time solves and save practice in this browser."}</p>
