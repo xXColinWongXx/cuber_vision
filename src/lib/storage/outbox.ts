@@ -139,7 +139,10 @@ export async function receive(tx: IDBTransaction, batch: Batch, keys: IDBValidKe
   const sessions = tx.objectStore("sessions");
   const solves = tx.objectStore("solves");
   const workspace = tx.objectStore("workspace");
-  const checkpoint: { value: Workspace; revision: number } = await read(workspace.get("active"));
+  const checkpoint: { value: Workspace; revision: number } = await read(workspace.get("active")) ?? {
+    revision: 0, value: { activeId: "", current: null, previous: null,
+      preferences: { method: "camera", inspection: false, diagram: false } },
+  };
   const groups = new Map<string, Header>();
   for (const { data, token, deleted } of page.sessions) {
     meta.put(token, "s:" + data.id);
